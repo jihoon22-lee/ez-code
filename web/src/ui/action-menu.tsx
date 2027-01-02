@@ -82,7 +82,7 @@ function coarsePointer(): boolean {
 }
 
 const itemBase =
-  "flex items-center gap-2 px-2.5 py-1.5 pointer-coarse:py-2.5 rounded-md cursor-pointer outline-none select-none data-[disabled]:cursor-default";
+  "flex items-center gap-2 px-2.5 py-1.5 pointer-coarse:min-h-[44px] rounded-md cursor-pointer outline-none select-none data-[disabled]:cursor-default";
 
 const highlight = "data-[highlighted]:bg-panel3";
 
@@ -116,7 +116,7 @@ function Lines({ lines }: { lines: (string | false | undefined)[] }) {
 function SubmenuName({ node }: { node: MenuSubmenu }) {
   return (
     <>
-      {node.icon && <span className={cn("shrink-0 opacity-80", node.disabled && "opacity-40")}>{node.icon}</span>}
+      {node.icon && <span className={cn("shrink-0", node.disabled ? "opacity-40" : "opacity-80")}>{node.icon}</span>}
       <span className="flex-1 min-w-0">
         <span className={cn("block truncate", node.disabled && "opacity-50")}>{node.label}</span>
         <Lines lines={[node.disabled && node.reason]} />

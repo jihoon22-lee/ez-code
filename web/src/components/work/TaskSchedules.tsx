@@ -65,11 +65,10 @@ function useSchedules() {
   );
   useEffect(() => {
     if (dialog) return;
+    const stops = [reader.start(), streamBus.onSchedules(() => void reader.run())];
     void reader.run();
-    const stop = streamBus.onSchedules(() => void reader.run());
     return () => {
-      stop();
-      reader.stop();
+      for (const stop of stops) stop();
     };
   }, [reader, dialog]);
   return { list, error, reload: () => void reader.run() };

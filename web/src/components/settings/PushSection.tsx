@@ -70,12 +70,12 @@ export function PushSection({ controller = pushController }: { controller?: Push
           description={PUSH_DESCRIPTION}
         />
         {on && snap.staleKey && (
-          <p className="px-3.5 py-2.5 text-12 text-warning break-keep">
+          <p className="px-3.5 py-2.5 text-12 text-warning">
             Daemon의 푸시 키가 바뀌어 이 기기로는 알림이 가지 않습니다. 껐다가 다시 켜세요.
           </p>
         )}
         {(busy || snap.notice) && (
-          <p role="status" className={cn("px-3.5 py-2.5 text-12 break-keep", busy ? "text-dim" : "text-success")}>
+          <p role="status" className={cn("px-3.5 py-2.5 text-12", busy ? "text-dim" : "text-success")}>
             {busy ? PROGRESS[snap.busy as Exclude<PushBusy, "">] : snap.notice}
           </p>
         )}
@@ -187,7 +187,7 @@ function DeviceRow({
               title={current ? "이 기기의 푸시 알림 끄기" : "목록에서 삭제"}
               disabled={busy}
               onClick={() => void controller.remove(device.id)}
-              className="hover:text-danger"
+              danger
             >
               <Trash2 size={13} />
             </IconButton>
@@ -197,7 +197,7 @@ function DeviceRow({
 
       <div role="group" aria-label="알릴 일" className="flex flex-wrap gap-x-4 gap-y-1">
         {PUSH_EVENTS.map(({ kind, label }) => (
-          <label key={kind} className={cn("touch-target inline-flex min-h-24px items-center gap-1.5", busy ? "cursor-not-allowed opacity-60" : "cursor-pointer")}>
+          <label key={kind} className={cn("inline-flex min-h-24px touch:min-h-[44px] items-center gap-1.5", busy ? "cursor-not-allowed opacity-60" : "cursor-pointer")}>
             <input
               type="checkbox"
               checked={device.events.includes(kind)}
@@ -226,7 +226,7 @@ function DeviceRow({
             </div>
           )}
         </dl>
-        <Button size="24" className="touch-hit" disabled={busy} onClick={() => void controller.test(device.id)}>
+        <Button size="24" disabled={busy} onClick={() => void controller.test(device.id)}>
           <Send size={12} /> 시험 알림 보내기
         </Button>
       </div>

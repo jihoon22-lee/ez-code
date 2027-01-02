@@ -7,12 +7,12 @@ import { shortcutLabel } from "../../lib/shortcuts";
 import { pullsArrived, usePull, useWorkspaceFlow, workspaceFlow } from "../../store/flow";
 import { refusalText } from "../../store/work-actions";
 import { DialogActions, Modal } from "../../ui/dialog";
-import { Choice, Field, FormError, TextArea } from "../../ui/form";
+import { Choice, ChoiceRow, Field, FormError, TextArea, Tick } from "../../ui/form";
 import { Button, Input } from "../../ui/primitives";
 import { Trouble } from "../work/detail-parts";
 import { LeftoverSteps, useLeftovers } from "./EndRows";
 import { ciState, mergeState, mergeWarnings } from "./flow-words";
-import { Check, Done, Reading, sentBy, useTyped, Warnings } from "./form-parts";
+import { Done, Reading, sentBy, useTyped, Warnings } from "./form-parts";
 import { keepMergeChoice, mergeChoice, METHODS } from "./merge-choice";
 import { flowRow } from "./next-focus";
 import { pullNow } from "./use-step";
@@ -129,13 +129,13 @@ function MergeForm({ workspace, flow, repository, pull, busy, setBusy, onMerged,
       </p>
       <Warnings>{[...(mark === "ok" ? [] : [state]), ...mergeWarnings(flow, pull)]}</Warnings>
       <div className="space-y-1.5">
-        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="병합 방식">
+        <ChoiceRow label="병합 방식">
           {last.methods.map((m) => (
             <Choice key={m} checked={m === method} disabled={busy} onClick={() => setMethod(m)}>
               {METHODS[m].name}
             </Choice>
           ))}
-        </div>
+        </ChoiceRow>
         <p className="text-12 text-dim">{METHODS[method].does}</p>
       </div>
       {words && (
@@ -151,9 +151,9 @@ function MergeForm({ workspace, flow, repository, pull, busy, setBusy, onMerged,
       {repository.deletes ? (
         <p className="text-12 text-dim">병합한 뒤 GitHub가 {pull.branch} 브랜치를 지웁니다.</p>
       ) : (
-        <Check checked={remove} disabled={busy} onChange={setRemove}>
-          <span className="min-w-0 break-words">병합한 뒤 GitHub에서 {pull.branch} 브랜치 삭제</span>
-        </Check>
+        <Tick checked={remove} disabled={busy} onChange={setRemove}>
+          병합한 뒤 GitHub에서 {pull.branch} 브랜치 삭제
+        </Tick>
       )}
       {moved && !busy && <Trouble quiet text="그사이 PR에 새 커밋이 올라왔습니다. 확인한 뒤 병합하세요." action="새 커밋도 병합" onAction={() => setHead(pull.head)} />}
       <FormError>{error}</FormError>

@@ -39,7 +39,7 @@ export function TaskList({ project }: { project: string }) {
           }}
         />
       </div>
-      <TaskMenuArea find={(id) => tasks.find((t) => t.id === id) ?? done.tasks.find((t) => t.id === id)} className="px-4 @2xl/work:px-6 pb-8 space-y-4">
+      <TaskMenuArea find={(id) => tasks.find((t) => t.id === id) ?? done.tasks.find((t) => t.id === id)} className="px-4 @2xl/work:px-6 pb-8 space-y-4 touch:-mt-2 touch:space-y-0">
         {tasks.length === 0 && (
           <EmptyState
             icon={<ListTodo size={18} />}
@@ -85,7 +85,8 @@ function Group({ status, count, folded, children }: { status: TaskStatus; count:
           data-list-stop
           aria-expanded={!closed}
           onClick={() => setClosed(!closed)}
-          className="touch-hit -ml-1 h-24px pr-2 inline-flex items-center gap-1.5 rounded-md text-14 font-semibold text-text cursor-pointer scroll-mt-20"
+          // A touch has the room above the name for it, not that of the first row below.
+          className="-ml-1 h-24px touch:h-[44px] pr-2 inline-flex items-center touch:items-end touch:pb-[3px] gap-1.5 rounded-md text-14 font-semibold text-text cursor-pointer scroll-mt-20"
         >
           <Chevron size={14} className="text-faint" aria-hidden />
           <StatusMark status={status} label className="gap-1.5" />

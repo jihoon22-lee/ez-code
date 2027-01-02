@@ -6,7 +6,7 @@ import { ArrowLeft, ChevronRight } from "lucide-react";
 import { useT } from "../../lib/use-t";
 import { cn } from "../../lib/utils";
 import { goBack } from "../../store/navigation";
-import { Choice } from "../../ui/form";
+import { Choice, ChoiceRow } from "../../ui/form";
 import { Button, Switch } from "../../ui/primitives";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import { useKeptScroll } from "../use-kept-scroll";
@@ -48,7 +48,7 @@ export function SettingsFrame<Id extends string>({ name, title, holds, parts, sh
   }, [id]);
 
   const back = (
-    <Button variant="ghost" className="touch-hit -ml-3 justify-start" onClick={goBack}>
+    <Button variant="ghost" className="-ml-3" onClick={goBack}>
       <ArrowLeft size={14} aria-hidden /> {t("settings.back")}
     </Button>
   );
@@ -56,7 +56,7 @@ export function SettingsFrame<Id extends string>({ name, title, holds, parts, sh
     <header className="space-y-0.5">
       <h1 ref={heading} tabIndex={-1} className="text-20 font-bold text-text outline-none [overflow-wrap:anywhere]">{text}</h1>
       {below && <p className="text-13 text-dim">{below}</p>}
-      {holds && <p className="text-12 text-dim break-keep">{holds}</p>}
+      {holds && <p className="text-12 text-dim">{holds}</p>}
     </header>
   );
 
@@ -80,7 +80,7 @@ export function SettingsFrame<Id extends string>({ name, title, holds, parts, sh
                 title={p.about}
                 onClick={() => onShow(p.id)}
                 className={cn(
-                  "flex h-32px shrink-0 cursor-pointer items-center gap-2 rounded-md px-3 text-left text-13 transition-colors",
+                  "flex h-32px touch:h-[44px] shrink-0 cursor-pointer items-center gap-2 rounded-md px-3 text-left text-13 transition-colors",
                   p.id === part.id ? "bg-panel2 font-medium text-text" : "text-dim hover:bg-panel2 hover:text-text",
                 )}
               >
@@ -98,7 +98,7 @@ export function SettingsFrame<Id extends string>({ name, title, holds, parts, sh
         // A screen of its own: a button that leads back to the names must not become the one that leaves them.
         <div key="part" className="@container/part space-y-5">
           <div>
-            <Button variant="ghost" className="touch-hit -ml-3 max-w-full justify-start" aria-label={t("settings.parts", { title })} onClick={() => onShow()}>
+            <Button variant="ghost" className="-ml-3 max-w-full" aria-label={t("settings.parts", { title })} onClick={() => onShow()}>
               <ArrowLeft size={14} aria-hidden className="shrink-0" /> <span className="truncate">{title}</span>
             </Button>
             {head(part.title)}
@@ -122,7 +122,7 @@ export function SettingsFrame<Id extends string>({ name, title, holds, parts, sh
               >
                 <span className="min-w-0 flex-1 space-y-0.5">
                   <span className="block text-14 font-semibold text-text">{p.title}</span>
-                  <span className="block text-12 text-dim break-keep">{p.about}</span>
+                  <span className="block text-12 text-dim">{p.about}</span>
                 </span>
                 <Waits part={p} />
                 <ChevronRight size={15} aria-hidden className="shrink-0 text-dim" />
@@ -169,7 +169,7 @@ export function Group({ title, holds, action, note, children, ...data }: {
         </div>
       )}
       {children && <div className="divide-y divide-border rounded-lg border border-border bg-panel">{children}</div>}
-      {note && <p className="text-12 text-dim break-keep [overflow-wrap:anywhere]">{note}</p>}
+      {note && <p className="text-12 text-dim [overflow-wrap:anywhere]">{note}</p>}
     </section>
   );
 }
@@ -187,7 +187,7 @@ export function Row({ title, detail, children, className, ...data }: {
       {(title || detail) && (
         <div className="min-w-0 flex-1 basis-40 space-y-0.5">
           {title && <div className="text-13 font-medium text-text [overflow-wrap:anywhere]">{title}</div>}
-          {detail && <div className="text-12 text-dim break-keep [overflow-wrap:anywhere]">{detail}</div>}
+          {detail && <div className="text-12 text-dim [overflow-wrap:anywhere]">{detail}</div>}
         </div>
       )}
       {children}
@@ -205,8 +205,8 @@ export function UnreadRow({ text, onRetry, busy }: { text: string; onRetry: () =
   const { t } = useT();
   return (
     <div role="alert" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3.5 py-3">
-      <span className="min-w-0 flex-1 basis-40 text-12 text-danger break-keep [overflow-wrap:anywhere]">{text}</span>
-      <Button size="24" className="touch-hit" disabled={busy} onClick={onRetry}>{t("common.retry")}</Button>
+      <span className="min-w-0 flex-1 basis-40 text-12 text-danger [overflow-wrap:anywhere]">{text}</span>
+      <Button size="24" disabled={busy} onClick={onRetry}>{t("common.retry")}</Button>
     </div>
   );
 }
@@ -217,7 +217,7 @@ export function LinkRow({ title, detail, onOpen }: { title: string; detail: stri
     <button type="button" onClick={onOpen} className="flex min-h-[44px] w-full cursor-pointer items-center gap-3 px-3.5 py-2.5 text-left hover:bg-panel2 first:rounded-t-lg last:rounded-b-lg">
       <span className="min-w-0 flex-1 space-y-0.5">
         <span className="block text-13 font-medium text-text">{title}</span>
-        <span className="block text-12 text-dim break-keep">{detail}</span>
+        <span className="block text-12 text-dim">{detail}</span>
       </span>
       <ChevronRight size={15} aria-hidden className="shrink-0 text-dim" />
     </button>
@@ -232,10 +232,10 @@ export function Choices<T extends string>({ label, value, options, onChoose }: {
   onChoose: (value: T) => void;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-1.5">
+    <ChoiceRow label={label}>
       {options.map((o) => (
         <Choice key={o.id} checked={value === o.id} onClick={() => onChoose(o.id)}>{o.label}</Choice>
       ))}
-    </div>
+    </ChoiceRow>
   );
 }

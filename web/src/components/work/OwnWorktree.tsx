@@ -2,6 +2,7 @@ import { atWork } from "../../lib/progress";
 import { useAppStore } from "../../store/app-store";
 import { useProgressStore } from "../../store/progress";
 import { Input } from "../../ui/primitives";
+import { Tick } from "../../ui/form";
 
 /**
  * Whether a session gets a Worktree of its own, and on which branch. Where
@@ -25,10 +26,7 @@ export function OwnWorktree({ label, advice, checked, branch, usual, workspace, 
   const others = useProgressStore((s) => here.filter((row) => row.workspace === workspace && !row.parentNative && s.summaries[row.key] && atWork(s.summaries[row.key])).length);
   return (
     <>
-      <label className="inline-flex min-h-32px cursor-pointer items-center gap-2 text-13 text-text">
-        <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} className="accent-accent" />
-        {label}
-      </label>
+      <Tick checked={checked} disabled={disabled} onChange={onChange}>{label}</Tick>
       {checked && (
         <label className="inline-flex min-w-0 max-w-full items-center gap-2 text-13 text-dim">
           <span className="shrink-0">브랜치 이름</span>

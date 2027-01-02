@@ -31,6 +31,7 @@ import {
   type SortState,
   type UsageMetric,
 } from "../../lib/usage-model";
+import { whenText } from "../../lib/progress";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
@@ -272,6 +273,12 @@ function SessionFilter({ session, rows, onClear }: { session: string; rows: Usag
   );
 }
 
+/** When a limit begins anew, on the clock of this browser. What is no time stays as the Provider said it. */
+function resetText(at: string): string {
+  const ms = Date.parse(at);
+  return Number.isNaN(ms) ? at : `${whenText(ms)}에 초기화`;
+}
+
 export function UsageView() {
   const isDesktop = useIsDesktop();
   const of = useUI((s) => s.usageOf);
@@ -442,7 +449,10 @@ export function UsageView() {
           </div>
           <div className="flex items-center gap-1.5">
             <Button variant="secondary" onClick={exportCSV} disabled={sessions.length === 0}>
-              <Download size={13} /> CSV<span className="hidden sm:inline"> 내보내기</span>
+              <Download size={13} />
+              <span>
+                CSV<span className="hidden sm:inline"> 내보내기</span>
+              </span>
             </Button>
             <IconButton aria-label="새로고침" title="새로고침" onClick={reload}>
               <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
@@ -612,13 +622,13 @@ export function UsageView() {
 
             {quotas.length > 0 && (
               <Card title="구독 사용 한도" sub="실행 중인 Provider가 보고한 실시간 사용 한도">
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-omp-quotas>
+                <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3" data-omp-quotas>
                   {quotas.flatMap((q) =>
                     q.reports.map((rep, idx) => {
                       const pct = typeof rep.usedPercent === "number" ? Math.min(100, Math.max(0, rep.usedPercent)) : null;
                       const label = rep.label || rep.window || rep.provider || `Window ${idx + 1}`;
                       return (
-                        <div key={`${q.providerId}-${idx}`} className="rounded-lg border border-border bg-panel2/40 p-3 space-y-1.5">
+                        <div key={`${q.providerId}-${idx}`} className="min-w-0 space-y-1.5">
                           <div className="flex items-center justify-between gap-2 text-12">
                             <span className="font-medium text-text truncate">{q.providerName}</span>
                             <span className="text-dim shrink-0">{label}</span>
@@ -630,7 +640,7 @@ export function UsageView() {
                               </div>
                               <div className="flex items-center justify-between text-12 text-dim tabular-nums">
                                 <span>{pct.toFixed(0)}% 사용</span>
-                                {rep.resetsAt && <span className="text-faint truncate">{rep.resetsAt}</span>}
+                                {rep.resetsAt && <span className="text-faint truncate">{resetText(rep.resetsAt)}</span>}
                               </div>
                             </>
                           )}

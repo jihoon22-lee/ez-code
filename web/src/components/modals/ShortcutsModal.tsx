@@ -59,7 +59,7 @@ export function ShortcutsModal() {
         <div className="space-y-3">
           {groups.map((group) => (
             <section key={group.titleEn} className="space-y-1.5">
-              <h3 className="text-12 font-semibold text-dim uppercase tracking-wide">
+              <h3 className="text-12 font-semibold text-dim">
                 {locale === "en" ? group.titleEn : group.titleKo}
               </h3>
               <div className="rounded-lg bg-panel2/60 border border-border divide-y divide-border text-13">

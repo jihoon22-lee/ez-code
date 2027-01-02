@@ -194,9 +194,9 @@ it("does not send what is too long for one message", async () => {
 
 it("stages a hunk, and throws one away only after a question", async () => {
   await open("open");
-  await click("Hunk 스테이지");
+  await click("블록 스테이징");
   expect(writes()).toMatchObject([{ url: "/api/workspaces/w/git/hunk", body: { action: "stage", patch: DIFF } }]);
-  await click("되돌리기");
+  await click("블록 되돌리기");
   expect(writes()).toHaveLength(1);
   await click(button("되돌리기", document.querySelectorAll("[role=dialog]")[1]));
   await vi.waitFor(() => expect(writes().at(-1)!.body).toMatchObject({ action: "discard" }));

@@ -154,7 +154,7 @@ function Shortcuts() {
   return (
     <Group
       title={t("settings.shortcuts.title")}
-      action={<Button size="24" className="touch-hit" onClick={() => useUI.getState().setShortcutsOpen(true)}>{t("settings.shortcuts.all")}</Button>}
+      action={<Button size="24" onClick={() => useUI.getState().setShortcutsOpen(true)}>{t("settings.shortcuts.all")}</Button>}
     >
       <dl className="divide-y divide-border">
         {SHORTCUTS.map(([label, key]) => (

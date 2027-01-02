@@ -126,14 +126,14 @@ function TransferPrompt({ session, held, onSend, onCancel }: Writer & { held: Wa
             variant={i === 0 ? "primary" : "secondary"}
             disabled={closing || !onSend || !status}
             aria-disabled={!ready || undefined}
-            className="touch-hit aria-disabled:opacity-60"
+            className="aria-disabled:opacity-60"
             onClick={() => void send(consent)}
           >
             {t(label)}
           </Button>
         ))}
-        {!open && !status && <Button className="touch-hit" onClick={again}>{t("transfer.reread")}</Button>}
-        <Button variant="ghost" disabled={closing} className="touch-hit" onClick={() => void cancel()}>
+        {!open && !status && <Button onClick={again}>{t("transfer.reread")}</Button>}
+        <Button variant="ghost" disabled={closing} onClick={() => void cancel()}>
           {t("transfer.cancel")}
         </Button>
       </div>
@@ -163,8 +163,8 @@ function TransferElsewhere({ item, again }: { item: TransferApproval; again: () 
     <TransferCard data-boundary="transfer" parts={parts} text={item.preview}>
       <ApprovalNote>{t("transfer.elsewhere")}</ApprovalNote>
       <div className={ANSWERS}>
-        <Button variant="primary" disabled={busy} className="touch-hit" onClick={() => void answer("once")}>{t("approval.once")}</Button>
-        <Button variant="ghost" disabled={busy} className="touch-hit" onClick={() => void answer("reject")}>{t("approval.reject")}</Button>
+        <Button variant="primary" disabled={busy} onClick={() => void answer("once")}>{t("approval.once")}</Button>
+        <Button variant="ghost" disabled={busy} onClick={() => void answer("reject")}>{t("approval.reject")}</Button>
       </div>
     </TransferCard>
   );
@@ -185,7 +185,7 @@ function TransferCard({ parts, text, children, ...rest }: {
     <div role="group" aria-labelledby={titleId} {...rest} className="space-y-3 rounded-lg border border-status-input/45 bg-bg px-4 py-3.5">
       <div className="space-y-1">
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-          <div id={titleId} role="alert" className="min-w-0 text-14 font-semibold text-text break-keep [overflow-wrap:anywhere]">
+          <div id={titleId} role="alert" className="min-w-0 text-14 font-semibold text-text [overflow-wrap:anywhere]">
             {t(key, values)}
           </div>
           <TransferContents parts={parts} />

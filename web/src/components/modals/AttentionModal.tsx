@@ -6,6 +6,7 @@ import { useRequests } from "../../store/session-lists";
 import { useUI } from "../../store/ui-store";
 import { Modal } from "../../ui/dialog";
 import { EmptyState } from "../../ui/primitives";
+import { LINK } from "../../ui/link";
 import { TransferRow } from "../TransferRow";
 import { AttentionCard } from "../AttentionCard";
 import { FormRows, usePlaceOf } from "../SessionRow";
@@ -59,7 +60,7 @@ export function AttentionModal() {
         <button
           type="button"
           onClick={() => openCollection("attention")}
-          className="text-12 text-accent hover:underline cursor-pointer"
+          className={LINK}
         >
           전체 목록으로 보기
         </button>

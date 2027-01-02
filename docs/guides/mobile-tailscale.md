@@ -18,4 +18,5 @@
 ## Mobile Ergonomics
 
 - Closing any workspace tool (Files, Git, Terminal) on mobile returns straight to the conversation.
-- All touch targets meet 44×44 px spacing, and **Settings → Notifications** lets you receive completion and approval notifications on your phone.
+- Buttons, tabs and list rows take a touch in 44×44 px, and these areas do not overlap. Text fields and selects are 32 px high, and a link inside text is as high as its line.
+- **Settings → Notifications** lets you receive completion and approval notifications on your phone.

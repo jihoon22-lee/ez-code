@@ -36,7 +36,7 @@ function render(sessionKey = "oc~ses_1", storageScope = "original") {
 }
 
 async function click(text: string) {
-  const button = Array.from(host.querySelectorAll("button")).find((b) => b.getAttribute("aria-label") === text || b.textContent?.trim() === text)!;
+  const button = Array.from(document.querySelectorAll("button")).find((b) => b.getAttribute("aria-label") === text || b.textContent?.trim() === text)!;
   await act(async () => button.click());
 }
 
@@ -50,9 +50,12 @@ it("opens only available content, appends the next page once and filters by type
   expect(host.textContent).toContain("원본 없음");
   expect(host.querySelector<HTMLButtonElement>('button[aria-label="track.mp3 미리보기"]')!.disabled).toBe(true);
   await click("sample.png 미리보기");
-  expect(host.querySelector('img[alt="sample.png"]')).not.toBeNull();
-  expect(host.querySelectorAll("a[download]")).toHaveLength(2);
-  await click("미리보기 닫기");
+  const preview = document.querySelector('[role="dialog"]')!;
+  expect(preview.querySelector('img[alt="sample.png"]')).not.toBeNull();
+  expect(preview.querySelector("a[download]")?.getAttribute("download")).toBe("sample.png");
+  expect(preview.contains(document.activeElement)).toBe(true);
+  await click("닫기");
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
   await click("미디어 더 보기");
   expect(send.mock.calls[1][0]).toContain("?cursor=two%2Fnext");
   expect(host.textContent).toContain("2.4 MB");

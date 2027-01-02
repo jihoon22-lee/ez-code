@@ -87,7 +87,7 @@ export function ProjectAccess({ project, read }: { project: Pick<Project, "id">;
     >
       <div className="ml-auto flex shrink-0 items-center gap-3">
         <time dateTime={new Date(consent.created).toISOString()} className="text-12 text-dim">{formatLocaleDate(consent.created, locale)}</time>
-        <Button size="24" className="touch-hit" aria-label={t("access.revoke.aria", { name: consent.name })} disabled={busy !== ""} onClick={() => void revoke(consent)}>
+        <Button size="24" aria-label={t("access.revoke.aria", { name: consent.name })} disabled={busy !== ""} onClick={() => void revoke(consent)}>
           {t("access.revoke")}
         </Button>
       </div>

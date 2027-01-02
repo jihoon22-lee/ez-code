@@ -34,10 +34,10 @@ export function TaskDraftImport({ base, target, onCopy }: { base: string; target
   }
   return (
     <details className="text-12 text-dim">
-      <summary className="cursor-pointer">다른 초안 가져오기</summary>
+      <summary className="cursor-pointer touch:py-[13px]">다른 초안 가져오기</summary>
       <p className="my-1">선택한 초안을 {here}에 복사합니다. 원래 초안은 남습니다.</p>
       {sources.map(({ key, name }) => (
-        <div key={key} className="flex flex-wrap items-center justify-between gap-2">
+        <div key={key} className="flex flex-wrap items-center justify-between gap-2 touch:min-h-[44px]">
           <span className="break-all">{name}</span>
           <Button size="24" onClick={() => copy(key)} aria-label={`${name} 초안 복사`}>복사</Button>
         </div>

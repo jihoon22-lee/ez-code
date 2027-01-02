@@ -23,7 +23,7 @@ export function EditorTabs({
     <div
       role="tablist"
       aria-label="열린 파일 탭"
-      className="flex items-center gap-0.5 px-1.5 pt-1 bg-panel2/60 border-b border-border overflow-x-auto shrink-0"
+      className="flex items-center gap-0.5 px-1.5 pt-1 bg-panel2/60 border-b border-border overflow-x-auto overflow-y-hidden shrink-0"
     >
       {tabs.map((tab) => {
         const active = tab.path === activePath;
@@ -50,7 +50,7 @@ export function EditorTabs({
                   onClose(tab.path);
                 }
               }}
-              className="flex items-center gap-1.5 pl-2.5 pr-1 py-1 min-w-0 cursor-pointer"
+              className="flex h-24px touch:h-[44px] items-center gap-1.5 pl-2.5 pr-1 min-w-0 cursor-pointer"
             >
               {tab.dirty && (
                 <span
@@ -69,7 +69,7 @@ export function EditorTabs({
                 onClose(tab.path);
               }}
               className={cn(
-                "mr-1 size-[18px] inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0",
+                "mr-1 size-[18px] touch:h-[44px] touch:w-32px inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0",
                 !active && "opacity-70 group-hover:opacity-100",
               )}
             >

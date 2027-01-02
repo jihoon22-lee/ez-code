@@ -193,7 +193,7 @@ function NewSession() {
                 {usage.hint}
               </p>
             )}
-            <div className="flex flex-wrap items-center gap-x-1 gap-y-2 p-1.5">
+            <div className="flex flex-wrap items-center gap-x-1 gap-y-2 touch:gap-y-[12px] p-1.5">
               <StartChoices
                 providers={online}
                 choice={choice}
@@ -241,7 +241,7 @@ function NewSession() {
                 {problem.text}
                 {problem.worktrees && (
                   <span className="mt-2 block">
-                    <Button size="24" className="touch-hit" onClick={() => useUI.getState().setFlowDialog({ kind: "worktrees", project: project.id })}>
+                    <Button size="24" onClick={() => useUI.getState().setFlowDialog({ kind: "worktrees", project: project.id })}>
                       <FolderGit2 size={12} aria-hidden /> Worktree 목록 보기
                     </Button>
                   </span>
@@ -264,7 +264,7 @@ function NewSession() {
                   setText(mergeDraft(text, prompt));
                   field.current?.focus();
                 }}
-                className="rounded-md px-3 py-1.5 max-md:py-3 pointer-coarse:py-3 text-left text-13 text-dim hover:bg-panel2 hover:text-text transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                className="min-h-32px touch:min-h-[44px] rounded-md px-3 py-1.5 text-left text-13 text-dim hover:bg-panel2 hover:text-text transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 {prompt}
               </button>

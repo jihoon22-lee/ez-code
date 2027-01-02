@@ -38,7 +38,7 @@ function PeriodBar({ label, period, warnPct }: { label: string; period: BudgetPe
       </div>
       {period.estimate && (
         <details className="text-12 text-dim">
-          <summary className="cursor-pointer">추정 내역{period.estimate.partial && " · 단가 미지정 항목 제외"}</summary>
+          <summary className="cursor-pointer touch:py-[13px]">추정 내역{period.estimate.partial && " · 단가 미지정 항목 제외"}</summary>
           <p className="tabular-nums">입력 {formatCost(period.estimate.input)} · 출력과 추론 {formatCost(period.estimate.output)}</p>
           <p className="tabular-nums">캐시 읽기 {formatCost(period.estimate.cacheRead)} · 캐시 쓰기 {formatCost(period.estimate.cacheWrite)}</p>
         </details>
@@ -156,7 +156,7 @@ export function BudgetPricingSection({ scope = "global", selected = [] }: { scop
         <>
           {!!all.error && <BudgetProblem label="전체 프로젝트" retry={all.again} />}
           {all.data?.autoPaused && (
-            <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded border border-warning/40 bg-warning/10 p-2 text-12 text-warning">
+            <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-12 text-warning">
               <span>전체 프로젝트 예산 한도로 자동 예약·재시도 일시 중지됨 · {new Date(all.data.at).toLocaleString()} 확인</span>
               <Button size="24" onClick={() => select("global")}>전체 예산 확인</Button>
             </div>
@@ -167,10 +167,10 @@ export function BudgetPricingSection({ scope = "global", selected = [] }: { scop
       {!status && current.loading && <p role="status" className="text-12">예산 확인 중…</p>}
       {status && (
         <>
-          <div className="flex flex-wrap items-center gap-2 text-12">
+          <div className="flex flex-wrap items-center gap-2 touch:gap-y-[12px] text-12">
             <span className="text-faint">{current.error ? "이전 조회 결과" : "최근 확인"} · {new Date(status.at).toLocaleString()}</span>
-            {status.state === "warning" && <Badge className="text-warning"><AlertTriangle size={11} className="mr-1" />경고 ({status.budget.warnPct}% 이상)</Badge>}
-            {status.state === "exceeded" && <Badge className="text-danger"><ShieldAlert size={11} className="mr-1" />한도 도달 (100%)</Badge>}
+            {status.state === "warning" && <Badge tone="warn"><AlertTriangle size={11} aria-hidden />경고 ({status.budget.warnPct}% 이상)</Badge>}
+            {status.state === "exceeded" && <Badge tone="danger"><ShieldAlert size={11} aria-hidden />한도 도달 (100%)</Badge>}
             <Button size="24" onClick={refreshTotals} disabled={current.loading}>금액 새로고침</Button>
             {!draft && <Button size="24" onClick={() => updateDraft(budgetDraft(status.budget))}>예산 설정</Button>}
           </div>
@@ -179,14 +179,14 @@ export function BudgetPricingSection({ scope = "global", selected = [] }: { scop
             <PeriodBar label="이번 달 지출" period={status.monthly} warnPct={status.budget.warnPct} />
           </div>
           {status.autoPaused && (
-            <p role="status" className="rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-12 text-warning">
+            <p role="status" className="text-12 text-warning [overflow-wrap:anywhere]">
               {label} 한도 도달 · 자동 예약·재시도 일시 중지됨. 수동 프롬프트는 계속 보낼 수 있습니다.
             </p>
           )}
         </>
       )}
       {draft && (
-        <form onSubmit={saveBudget} className="space-y-3 rounded-lg border border-border bg-panel2/60 p-3 text-12">
+        <form onSubmit={saveBudget} className="space-y-3 border-t border-border pt-3 text-12">
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             {([["daily", "일일 한도 (USD, 0=무제한)"], ["monthly", "월간 한도 (USD, 0=무제한)"], ["warn", "경고 임계치 (%)"]] as const)
               .map(([field, title]) => (
@@ -205,13 +205,13 @@ export function BudgetPricingSection({ scope = "global", selected = [] }: { scop
           {conflict && status && (
             <div role="alert" className="space-y-1 text-warning">
               <p>다른 창에서 예산을 변경했습니다. 저장된 값은 일일 {formatCost(status.budget.dailyUsd)}, 월간 {formatCost(status.budget.monthlyUsd)}, 경고 {status.budget.warnPct}%, 자동 중지 {status.budget.pauseAutoOnCap ? "사용" : "해제"}입니다.</p>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2 touch:gap-y-[12px]">
                 <Button type="button" size="24" onClick={() => updateDraft(budgetDraft(status.budget))}>저장된 예산 불러오기</Button>
                 <Button type="button" size="24" onClick={() => updateDraft({ ...draft, expectedUpdated: status.budget.updated ?? 0, error: undefined })}>내 예산 입력 유지</Button>
               </div>
             </div>
           )}
-          <div className="flex flex-wrap justify-end gap-1.5">
+          <div className="flex flex-wrap justify-end gap-1.5 touch:gap-y-[12px]">
             <Button type="button" size="24" variant="ghost" disabled={saving === target} onClick={() => updateDraft()}>취소</Button>
             <Button type="submit" size="24" variant="primary" className="max-w-full" disabled={pending || !status || conflict || current.loading || !!current.error}>
               <span className="truncate">{saving === target ? "저장 중…" : `${label} 예산 저장`}</span>

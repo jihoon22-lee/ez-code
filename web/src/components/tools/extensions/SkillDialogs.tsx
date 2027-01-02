@@ -4,8 +4,7 @@ import { api, ApiError } from "../../../lib/api";
 import { parseSkillMarkdown, skillOriginLabel, skillPathLabel, validateSkill, type ApplyResult, type SkillDetail } from "../../../lib/extensions";
 import { providerPath } from "../../../lib/extensions-api";
 import { renderMarkdownHtml } from "../../../lib/markdown";
-import { cn } from "../../../lib/utils";
-import { Modal } from "../../../ui/dialog";
+import { DialogActions, Modal } from "../../../ui/dialog";
 import { Badge, Button, Input } from "../../../ui/primitives";
 
 export function SkillViewDialog({
@@ -55,7 +54,7 @@ export function SkillViewDialog({
       {skill && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge className={skill.origin === "managed" ? "text-accent border-accent/30 bg-accent/10" : ""}>{skillOriginLabel(skill.origin)}</Badge>
+            <Badge>{skillOriginLabel(skill.origin)}</Badge>
             {skill.path && (
               <span className="min-w-0 truncate font-mono text-12 text-faint" title={skill.path}>
                 {skillPathLabel(skill.path)}
@@ -69,14 +68,14 @@ export function SkillViewDialog({
             <p className="text-12 text-faint">본문이 비어 있거나 필요할 때 불러오는 스킬입니다.</p>
           )}
           {skill.editable && (
-            <div className="flex justify-end gap-2">
-              <Button variant="danger" onClick={() => onDelete(skill)}>
+            <DialogActions>
+              <Button variant="ghost-danger" onClick={() => onDelete(skill)}>
                 <Trash2 size={13} /> 삭제
               </Button>
               <Button variant="secondary" onClick={() => onEdit(skill)}>
                 <Pencil size={13} /> 편집
               </Button>
-            </div>
+            </DialogActions>
           )}
         </div>
       )}
@@ -166,14 +165,9 @@ export function SkillEditDialog({
       >
         {creating && (
           <div className="flex justify-end">
-            <button
-              type="button"
-              aria-pressed={paste}
-              onClick={() => setPaste((v) => !v)}
-              className={cn("inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-12 cursor-pointer", paste ? "bg-accent/12 text-accent" : "text-dim hover:bg-panel2 hover:text-text")}
-            >
+            <Button size="24" variant={paste ? "secondary" : "ghost"} aria-pressed={paste} onClick={() => setPaste((v) => !v)}>
               <ClipboardPaste size={13} /> SKILL.md 붙여넣기
-            </button>
+            </Button>
           </div>
         )}
         {paste ? (
@@ -218,14 +212,14 @@ export function SkillEditDialog({
           </>
         )}
         {saveError && <p className="rounded-md border border-danger/30 bg-danger/10 px-2.5 py-2 text-12 text-danger">{saveError}</p>}
-        <div className="flex justify-end gap-2 pt-1">
+        <DialogActions>
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             취소
           </Button>
           <Button type="submit" variant="primary" disabled={busy || paste}>
             {busy ? "저장 중…" : creating ? "스킬 추가" : "변경 저장"}
           </Button>
-        </div>
+        </DialogActions>
       </form>
     </Modal>
   );

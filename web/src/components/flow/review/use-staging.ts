@@ -6,13 +6,7 @@ import { reportFailure } from "../../../lib/refusal";
 import type { DiffHunk } from "../../../lib/turn-grouping";
 import { toast } from "../../../store/toast-store";
 import { workspaceGit } from "../../../store/workspace-git";
-import { hunkRefusal, type HunkAction } from "./hunk-actions";
-
-const HUNK_DONE: Record<HunkAction, string> = {
-  stage: "Hunk를 스테이징했습니다",
-  unstage: "Hunk 스테이징을 해제했습니다",
-  discard: "Hunk 변경을 되돌렸습니다",
-};
+import { HUNK_DONE, hunkRefusal, type HunkAction } from "./hunk-actions";
 
 export function useStaging(workspace: string) {
   const [busy, setBusy] = useState(false);
@@ -41,8 +35,8 @@ export function useStaging(workspace: string) {
   const applyHunk = useCallback(
     async (hunk: DiffHunk, action: HunkAction, side: DiffSide, shown: readonly DiffHunk[]) => {
       const refusal = hunkRefusal(action, hunk.patch, side, shown);
-      if (refusal) toast("Hunk를 적용하지 않았습니다", "error", refusal);
-      else if (await run("git/hunk", { action, patch: hunk.patch }, "Hunk 적용 실패")) toast(HUNK_DONE[action], "success");
+      if (refusal) toast("블록을 그대로 두었습니다", "error", refusal);
+      else if (await run("git/hunk", { action, patch: hunk.patch }, "블록 적용 실패")) toast(HUNK_DONE[action], "success");
     },
     [run],
   );

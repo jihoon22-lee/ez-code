@@ -342,7 +342,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
   );
 });
 
-const pendingActionClass = "inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-panel2 cursor-pointer";
+const pendingActionClass = "touch-hit inline-flex h-24px touch:h-32px items-center gap-1 px-1.5 rounded hover:bg-panel2 cursor-pointer";
 
 // Not a live region itself: ChatPane announces send status once per pane.
 function PendingStatus({
@@ -371,7 +371,7 @@ function PendingStatus({
   const failed = state === "failed";
   if (failed || stale || (unresolved && state === "uncertain")) {
     return (
-      <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 pt-0.5 text-12">
+      <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 touch:gap-y-[12px] pt-0.5 text-12">
         <span className={cn("inline-flex items-center gap-1 min-w-0", failed ? "text-danger" : "text-warning")}>
           <AlertTriangle size={11} className="shrink-0" />
           <span className="truncate">{label}</span>

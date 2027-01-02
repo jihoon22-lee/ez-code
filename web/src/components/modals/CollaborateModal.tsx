@@ -11,8 +11,9 @@ import { useAppStore } from "../../store/app-store";
 import { providerOfSessionKey } from "../../store/session-storage";
 import { toast } from "../../store/toast-store";
 import { useUI, type CollabAction } from "../../store/ui-store";
-import { Modal } from "../../ui/dialog";
+import { DialogActions, Modal } from "../../ui/dialog";
 import { Button, Input, Select } from "../../ui/primitives";
+import { Tick } from "../../ui/form";
 
 interface Opening {
   message: string;
@@ -290,11 +291,9 @@ function Collaboration({ session }: { session: Session }) {
 
         {wantsContext && (
           <div className="space-y-1 text-12">
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={withContext} disabled={held}
-                onChange={(event) => { setWithContext(event.target.checked); setRead(undefined); }} />
+            <Tick checked={withContext} disabled={held} onChange={(on) => { setWithContext(on); setRead(undefined); }}>
               {action === "compare" ? "마지막 사용자 질문 포함" : "최근 메시지 4개 중 사용자·에이전트 대화 포함"}
-            </label>
+            </Tick>
             {!withContext ? <p className="text-dim">이전 대화는 전달하지 않습니다.</p> : selected?.error ? (
               <div role="alert">{selected.error} <Button size="24" onClick={() => setRefresh((n) => n + 1)}>다시 읽기</Button></div>
             ) : selected?.result ? (
@@ -330,7 +329,7 @@ function Collaboration({ session }: { session: Session }) {
             {opening && !created && <p>같은 요청 번호로 세션을 확인합니다. 이전 요청이 도착하지 않았다면 한 번만 생성합니다.</p>}
           </div>
         )}
-        <div className="flex flex-wrap justify-end gap-2">
+        <DialogActions>
           <Button variant="ghost" onClick={() => setSessionKey(null)}>취소</Button>
           {created && (
             <Button disabled={busy} onClick={() => {
@@ -343,7 +342,7 @@ function Collaboration({ session }: { session: Session }) {
             <span>{busy ? "실행 중…" : uncertain ? "전송 결과 확인" : created ? "전송 다시 시도" : opening ? "세션 생성 다시 확인" : "지금 전송"}</span>
             <ArrowRight size={13} />
           </Button>
-        </div>
+        </DialogActions>
       </form>
     </Modal>
   );

@@ -127,7 +127,7 @@ export const SessionTitleBar = memo(function SessionTitleBar({
             data-session-menu
             aria-label="세션 메뉴"
             title="세션 메뉴"
-            className="touch-hit h-24px w-24px max-md:h-32px max-md:w-32px pointer-coarse:h-32px pointer-coarse:w-32px inline-flex items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 data-[state=open]:text-text data-[state=open]:bg-panel2 cursor-pointer shrink-0"
+            className="touch-hit h-24px w-24px touch:h-32px touch:w-32px inline-flex items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 data-[state=open]:text-text data-[state=open]:bg-panel2 cursor-pointer shrink-0"
           >
             <MoreHorizontal size={15} />
           </button>
@@ -189,9 +189,9 @@ function TitleForm({ session, leave }: { session: Session; leave: () => void }) 
         autoFocus
         onFocus={(e) => e.currentTarget.select()}
         aria-label="세션 이름"
-        className="h-24px max-md:h-32px pointer-coarse:h-32px px-2 rounded-md bg-bg border border-accent text-13 text-text outline-none w-full max-w-[420px] min-w-0"
+        className="h-24px touch:h-32px px-2 rounded-md bg-bg border border-accent text-13 text-text outline-none w-full max-w-[420px] min-w-0"
       />
-      <Button type="submit" size="24" className="touch-hit max-md:h-32px max-md:min-w-[44px] pointer-coarse:h-32px pointer-coarse:min-w-[44px]" onMouseDown={(e) => e.preventDefault()} aria-label="제목 저장">
+      <Button type="submit" size="24" className="touch:min-w-[44px]" onMouseDown={(e) => e.preventDefault()} aria-label="제목 저장">
         <Check size={13} />
       </Button>
     </form>

@@ -42,8 +42,8 @@ export function BoardColumn({
       data-board-column={status}
       aria-label={`${STATUS_LABEL[status]} ${count}`}
       className={cn(
-        "flex flex-col min-h-0 w-[84%] @md/board:w-[272px] shrink-0 snap-start rounded-lg bg-panel2/50 @3xl/board:w-auto @3xl/board:flex-1 @3xl/board:min-w-[200px]",
-        line !== undefined && "bg-panel2",
+        "flex flex-col min-h-0 w-[84%] @md/board:w-[272px] shrink-0 snap-start rounded-lg @3xl/board:w-auto @3xl/board:flex-1 @3xl/board:min-w-[200px]",
+        line === undefined ? "bg-panel2/50" : "bg-panel2",
       )}
     >
       <header className="flex items-center gap-1.5 h-32px pl-3 pr-1 shrink-0 text-13 font-semibold text-text">
@@ -94,7 +94,7 @@ export function FoldedColumn({ status, count, over, onOpen }: { status: TaskStat
         aria-label={`${STATUS_LABEL[status]} ${count}, 펼치기`}
         onClick={onOpen}
         className={cn(
-          "h-full w-10 pt-2.5 flex flex-col items-center gap-2 rounded-lg text-13 font-semibold text-text cursor-pointer hover:bg-panel2 -outline-offset-2",
+          "h-full w-10 touch:w-[44px] pt-2.5 flex flex-col items-center gap-2 rounded-lg text-13 font-semibold text-text cursor-pointer hover:bg-panel2 -outline-offset-2",
           over ? "bg-panel2 ring-2 ring-inset ring-accent" : "bg-panel2/50",
         )}
       >

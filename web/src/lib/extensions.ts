@@ -50,35 +50,28 @@ export interface SkillDetail {
 }
 
 const MCP_STATUS: Record<string, { label: string; tone: Tone }> = {
-  connected: { label: "연결됨", tone: "success" },
-  pending: { label: "연결 중", tone: "accent" },
-  disabled: { label: "꺼짐", tone: "muted" },
+  connected: { label: "연결됨", tone: "ok" },
+  pending: { label: "연결 중", tone: "running" },
+  disabled: { label: "꺼짐", tone: "neutral" },
   failed: { label: "실패", tone: "danger" },
-  needs_auth: { label: "인증 필요", tone: "warning" },
+  needs_auth: { label: "인증 필요", tone: "warn" },
 };
 
-export type Tone = "success" | "accent" | "muted" | "danger" | "warning";
+/** The tone of the badge that says it. */
+type Tone = "ok" | "running" | "neutral" | "danger" | "warn";
 
 export function mcpStatusMeta(status: string | undefined, online: boolean): { label: string; tone: Tone } {
   if (status && MCP_STATUS[status]) return MCP_STATUS[status];
-  if (!online) return { label: "Provider 꺼짐", tone: "muted" };
-  return { label: "적용 전", tone: "warning" };
+  if (!online) return { label: "Provider 꺼짐", tone: "neutral" };
+  return { label: "적용 전", tone: "warn" };
 }
 
-export const toneClass: Record<Tone, string> = {
-  success: "text-success border-success/30 bg-success/10",
-  accent: "text-accent border-accent/30 bg-accent/10",
-  muted: "text-faint border-border bg-panel2",
-  danger: "text-danger border-danger/30 bg-danger/10",
-  warning: "text-warning border-warning/35 bg-warning/10",
-};
-
 export const toneDot: Record<Tone, string> = {
-  success: "bg-success",
-  accent: "bg-accent",
-  muted: "bg-faint/60",
+  ok: "bg-success",
+  running: "bg-status-running",
+  neutral: "bg-faint/60",
   danger: "bg-danger",
-  warning: "bg-warning",
+  warn: "bg-warning",
 };
 
 export function mcpOriginLabel(origin?: string): string {

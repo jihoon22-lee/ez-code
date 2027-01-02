@@ -6,7 +6,7 @@ import { argumentLines, protocolOf, providerProtocols } from "../../lib/provider
 import type { Provider } from "../../lib/types";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
-import { Modal } from "../../ui/dialog";
+import { DialogActions, Modal } from "../../ui/dialog";
 import { Field, FormError, TextArea } from "../../ui/form";
 import { Button, Input, Select, Switch } from "../../ui/primitives";
 import { ProviderPaths, providerPathKeys } from "./ProviderPaths";
@@ -214,7 +214,7 @@ function Fields({ target, onClose }: { target: Provider | null; onClose: () => v
             description="공식 검증 파일이 아닌 OpenCode에서도 권한 API 계약이 확인되면 읽기 전용 Git 리뷰와 프로젝트 경계 확인을 켭니다. 같은 지원 메이저 내 업데이트에서는 유지되며, 메이저가 바뀌거나 권한 계약이 맞지 않으면 자동으로 해제됩니다."
           />
           {target?.compatibility?.trustRevoked && target.compatibility.trustRevokedReason && (
-            <p role="alert" className="text-12 text-warning bg-warning/10 border border-warning/30 rounded-md px-2.5 py-1.5 break-words">
+            <p role="alert" className="text-12 text-warning [overflow-wrap:anywhere]">
               {target.compatibility.trustRevokedReason}
             </p>
           )}
@@ -240,12 +240,12 @@ function Fields({ target, onClose }: { target: Provider | null; onClose: () => v
         )}
       </div>
       <FormError>{error}</FormError>
-      <div className="flex justify-end gap-2 pt-2">
+      <DialogActions>
         <Button variant="ghost" onClick={onClose}>취소</Button>
         <Button type="submit" variant="primary" disabled={saving}>
           {saving ? "저장 중…" : target ? "저장" : "등록 및 시작"}
         </Button>
-      </div>
+      </DialogActions>
     </form>
   );
 }

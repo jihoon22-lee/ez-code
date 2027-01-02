@@ -11,6 +11,7 @@ import type { Provider } from "../lib/types";
 import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { Modal } from "../ui/dialog";
+import { LINK } from "../ui/link";
 import { BARE_BUTTON } from "./composer/bare-button";
 
 const endpoint = "/api/integrations/bench/";
@@ -24,7 +25,6 @@ const warnings: Record<string, string> = {
 };
 const versions = { match: "버전 일치", mismatch: "버전 불일치", unknown: "버전 미확인" };
 const policies = { task_default: "과제 기본", multiplier: "배수", hard_cap: "상한" };
-const linkClass = "inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-12 font-medium text-accent hover:bg-accent/10";
 const timeLabel = (value: number | string) => new Date(value).toLocaleString("ko-KR");
 const percent = (rate: number | null) => rate == null ? "—" : `${+(100 * rate).toFixed(1)}%`;
 const score = (row: BenchResult) => row.evaluated_trials > 0 && row.pass_rate != null ? percent(row.pass_rate) : "점수 없음";
@@ -41,7 +41,7 @@ function BenchCard({ row, origin }: { row: BenchResult; origin: string | null })
           <time dateTime={row.finished_at}>측정 {timeLabel(row.finished_at)}</time>
         </div>
         {origin && (
-          <a data-bench-run={row.run_id} href={`${origin}/#/runs/${row.run_id}`} target="_blank" rel="noopener noreferrer" className={linkClass}>
+          <a data-bench-run={row.run_id} href={`${origin}/#/runs/${row.run_id}`} target="_blank" rel="noopener noreferrer" className={LINK}>
             결과 상세 <ExternalLink size={12} />
           </a>
         )}
@@ -151,11 +151,11 @@ export function BenchDialog({ bench, provider, model, thinking, trigger, open, o
           <p className="text-14 font-semibold text-text">{provider.name || provider.id} · {model}</p>
           <p>{provider.id} · 현재 등록 {provider.version || "미상"} · {thinking || "기본 강도"} · stock</p>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-x-2">
-          {origin && <a data-bench-new href={newBenchLink(origin, provider.id, model, thinking)} target="_blank" rel="noopener noreferrer" className={linkClass}>
+        <div className="flex flex-wrap items-center justify-between gap-x-3 touch:gap-y-[12px]">
+          {origin && <a data-bench-new href={newBenchLink(origin, provider.id, model, thinking)} target="_blank" rel="noopener noreferrer" className={LINK}>
             이 설정으로 벤치마크 <ExternalLink size={12} />
           </a>}
-          <button type="button" className={linkClass + " cursor-pointer"} onClick={again}>
+          <button type="button" className={LINK} onClick={again}>
             <RefreshCw size={12} /> 다시 조회
           </button>
         </div>

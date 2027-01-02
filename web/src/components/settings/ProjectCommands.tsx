@@ -14,7 +14,7 @@ export function ProjectCommands({ project }: { project: string }) {
       title="등록한 명령"
       note="여기에 등록한 것만 실행합니다. 저장소의 파일이나 에이전트는 바꿀 수 없습니다."
       action={data && (
-        <Button size="24" className="touch-hit" onClick={() => useUI.getState().setFlowDialog({ kind: "commands", project })}>
+        <Button size="24" onClick={() => useUI.getState().setFlowDialog({ kind: "commands", project })}>
           {prepare || checks.length ? "명령 고치기" : "명령 등록"}
         </Button>
       )}

@@ -10,7 +10,7 @@ import { Button } from "../../../ui/primitives";
 import { CommentBox } from "./CommentBox";
 import { CommentCard } from "./CommentCard";
 import { MORE } from "./folding";
-import { HUNK_ACTIONS, type HunkAction } from "./hunk-actions";
+import { HUNK_ACTIONS, HUNK_LABEL, type HunkAction } from "./hunk-actions";
 
 type Side = LineSpot["side"];
 type Range = Pick<Placed, "first" | "last">;
@@ -79,17 +79,17 @@ function digits(hunk: DiffHunk): number {
 }
 
 function HunkButtons({ side, busy, onAction }: { side: DiffSide; busy: boolean; onAction: (action: HunkAction) => void }) {
-  const button = (action: HunkAction, icon: ReactNode, label: string, className?: string) =>
+  const button = (action: HunkAction, icon: ReactNode) =>
     HUNK_ACTIONS[side].includes(action) && (
-      <Button size="24" variant="ghost" disabled={busy} className={cn("touch-hit font-sans", className)} onClick={() => onAction(action)}>
-        {icon} {label}
+      <Button size="24" variant={action === "discard" ? "ghost-danger" : "ghost"} disabled={busy} className="font-sans" onClick={() => onAction(action)}>
+        {icon} {HUNK_LABEL[action]}
       </Button>
     );
   return (
     <div className="flex shrink-0 items-center gap-1">
-      {button("stage", <Check size={11} />, "Hunk 스테이지")}
-      {button("discard", <RotateCcw size={11} />, "되돌리기", "text-danger hover:text-danger")}
-      {button("unstage", <Minus size={11} />, "Hunk 해제")}
+      {button("stage", <Check size={11} />)}
+      {button("discard", <RotateCcw size={11} />)}
+      {button("unstage", <Minus size={11} />)}
     </div>
   );
 }

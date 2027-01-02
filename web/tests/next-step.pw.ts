@@ -153,7 +153,7 @@ test("휴대폰: 검토하던 화면에서 커밋하고 PR을 만들어 CI까지
   const { page, shot } = await openScreen(browser, world, { phone: true, ready: "메시지 보내기", reply: at.reply });
   await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: /^변경/ }).tap();
   await row(page, "변경").getByRole("button", { name: "검토" }).tap();
-  const review = dialog(page, "변경 사항 리뷰");
+  const review = dialog(page, "변경 검토");
   await review.getByRole("radio", { name: "커밋 안 한 변경" }).tap();
   await review.getByLabel("커밋 메시지").fill("fix: 재시도 간격");
   await review.getByRole("button", { name: "커밋", exact: true }).tap();

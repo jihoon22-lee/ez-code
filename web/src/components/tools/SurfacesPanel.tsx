@@ -142,7 +142,7 @@ function PanelItem({
       data-surface-revision={panel.revision}
       className="pb-1"
     >
-      <div className="flex flex-wrap items-center gap-1.5 text-12 text-dim">
+      <div className="flex flex-wrap items-center gap-1.5 touch:gap-y-[12px] text-12 text-dim">
         <span className="font-mono text-text truncate max-w-[10rem]" title={panel.slot}>{panel.slot}</span>
         <span className="tabular-nums">r{panel.revision}</span>
         <span aria-hidden>·</span>
@@ -153,7 +153,7 @@ function PanelItem({
             type="button"
             data-surface-writer
             onClick={() => openSession(panel.session)}
-            className="truncate max-w-[12rem] hover:text-text underline-offset-2 hover:underline cursor-pointer"
+            className="touch:min-h-32px truncate max-w-[12rem] hover:text-text underline-offset-2 hover:underline cursor-pointer"
             title={`${writer} 세션 열기`}
           >
             {writer}
@@ -190,7 +190,7 @@ function PanelItem({
                   : `${writer} 세션의 대기열에 프롬프트를 넣습니다`
               }
               onClick={() => void press(action)}
-              className="touch-hit max-w-full"
+              className="max-w-full"
             >
               <Play size={11} className={cn(pressing === action.id && "animate-pulse")} />
               <span className="truncate">{action.label}</span>

@@ -5,7 +5,8 @@ import { cn } from "../../lib/utils";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
-import { Badge, Button } from "../../ui/primitives";
+import { Badge, Button, IconButton } from "../../ui/primitives";
+import { segment, SEGMENTS } from "../../ui/segment";
 import {
   assembleConflictResolution,
   hasConflictMarkers,
@@ -202,7 +203,7 @@ export function GitConflictResolver({
           <AlertTriangle size={13} className="text-warning shrink-0" />
           <span className="text-13 font-semibold text-text truncate">충돌 해결 ({conflicts.length})</span>
         </div>
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1 touch:gap-2 shrink-0">
           {quoteSessionKey && activePath && (
             <Button
               size="24"
@@ -212,9 +213,9 @@ export function GitConflictResolver({
               <Bot size={12} /> 에이전트에게 맡기기
             </Button>
           )}
-          <Button size="24" variant="ghost" title="다시 불러오기" disabled={saving || loading || !activePath} onClick={reload}>
+          <IconButton size="bar" title="다시 불러오기" disabled={saving || loading || !activePath} onClick={reload}>
             <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
-          </Button>
+          </IconButton>
         </div>
       </div>
 
@@ -225,13 +226,10 @@ export function GitConflictResolver({
             <button
               key={path}
               type="button"
-              disabled={saving} onClick={() => setSelectedPath(path)}
-              className={cn(
-                "px-2 py-1 rounded text-12 font-mono whitespace-nowrap cursor-pointer border transition-colors",
-                path === activePath
-                  ? "bg-warning/15 text-text border-warning/45 font-medium"
-                  : "bg-panel text-dim border-border hover:text-text",
-              )}
+              aria-pressed={path === activePath}
+              disabled={saving}
+              onClick={() => setSelectedPath(path)}
+              className={cn(segment(path === activePath), "shrink-0 font-mono")}
             >
               {path}
             </button>
@@ -247,8 +245,8 @@ export function GitConflictResolver({
         </div>
       )}
       {editable && (
-        <div className="px-2.5 py-1.5 border-b border-border bg-panel flex flex-wrap items-center justify-between gap-1.5 shrink-0">
-          <div className="flex flex-wrap items-center gap-1">
+        <div className="px-2.5 py-1.5 border-b border-border bg-panel flex flex-wrap items-center justify-between gap-1.5 touch:gap-y-[12px] shrink-0">
+          <div className="flex flex-wrap items-center gap-1 touch:gap-y-[12px]">
             {conflictRegions.length > 0 && !manualMode && (
               <>
                 <Button size="24" variant="ghost" onClick={() => chooseAll("ours")}>모두 현재(Ours)</Button>
@@ -273,7 +271,7 @@ export function GitConflictResolver({
           </div>
           <div className="flex items-center gap-1.5">
             {!manualMode && conflictRegions.length > 0 && (
-              <Badge className={unresolvedCount > 0 ? "text-warning" : "text-success"}>
+              <Badge tone={unresolvedCount > 0 ? "warn" : "ok"}>
                 {unresolvedCount > 0 ? `미해결 ${unresolvedCount}개` : "모두 선택됨"}
               </Badge>
             )}
@@ -355,7 +353,7 @@ export function GitConflictResolver({
                       <span className="text-12 font-semibold text-warning">
                         충돌 블록 · {block.oursLabel} ↔ {block.theirsLabel}
                       </span>
-                      <div className="flex flex-wrap items-center gap-1">
+                      <div className={cn(SEGMENTS, "flex-wrap touch:gap-y-[12px]")}>
                         {([
                           ["ours", "현재(Ours)"],
                           ["theirs", "상대(Theirs)"],
@@ -365,13 +363,9 @@ export function GitConflictResolver({
                           <button
                             key={choice}
                             type="button"
+                            aria-pressed={block.choice === choice}
                             onClick={() => setBlockChoice(block.id, choice)}
-                            className={cn(
-                              "px-2 py-0.5 rounded text-12 border cursor-pointer transition-colors",
-                              block.choice === choice
-                                ? "bg-accent text-accent-fg border-accent font-medium"
-                                : "bg-bg text-dim border-border hover:text-text",
-                            )}
+                            className={segment(block.choice === choice)}
                           >
                             {label}
                           </button>

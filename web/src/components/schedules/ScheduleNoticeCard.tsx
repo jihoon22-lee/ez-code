@@ -29,7 +29,7 @@ export function ScheduleNoticeCard({ item, projects, onEdit }: { item: ScheduleN
         <CalendarX size={15} className="mt-0.5 shrink-0 text-warning" aria-hidden />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <Badge className="text-warning border-warning/35 bg-warning/10">예약</Badge>
+            <Badge tone="warn">예약</Badge>
             <span className="min-w-0 truncate text-13 font-semibold text-text" title={item.name}>
               {item.name}
             </span>

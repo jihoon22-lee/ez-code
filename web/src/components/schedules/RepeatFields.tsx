@@ -1,7 +1,7 @@
 // When a schedule runs, how often, and until when.
 import { daemonZoneLabel, dayName, EVERY_UNITS, formBody, everyText, toggleDay, wallDay, WEEK_ORDER, type ScheduleForm, type ScheduleRepeat, type ZoneSpec } from "../../lib/schedules";
 import { cn } from "../../lib/utils";
-import { Choice, Field } from "../../ui/form";
+import { Choice, ChoiceRow, Field } from "../../ui/form";
 import { Input, Select } from "../../ui/primitives";
 
 const REPEATS: { id: ScheduleRepeat; label: string }[] = [
@@ -31,13 +31,13 @@ export function RepeatFields({
   return (
     <fieldset className="space-y-2">
       <legend className="mb-1 text-12 font-medium text-dim">반복</legend>
-      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="반복">
+      <ChoiceRow label="반복">
         {REPEATS.map((r) => (
           <Choice key={r.id} checked={form.repeat === r.id} onClick={() => set({ repeat: r.id })} disabled={disabled}>
             {r.label}
           </Choice>
         ))}
-      </div>
+      </ChoiceRow>
       {form.repeat === "weekly" && (
         <div className="flex flex-wrap gap-1" role="group" aria-label="요일">
           {WEEK_ORDER.map((d) => {
@@ -50,7 +50,7 @@ export function RepeatFields({
                 disabled={disabled}
                 onClick={() => set({ days: toggleDay(form.days, d) })}
                 className={cn(
-                  "size-32px cursor-pointer rounded-md border text-13 font-medium transition-colors max-md:h-[44px] max-md:w-auto max-md:flex-1",
+                  "size-32px cursor-pointer rounded-md border text-13 font-medium transition-colors touch:h-[44px] touch:w-auto touch:flex-1",
                   on ? "border-accent bg-accent text-accent-fg" : "border-border bg-panel2 text-dim hover:text-text",
                 )}
               >

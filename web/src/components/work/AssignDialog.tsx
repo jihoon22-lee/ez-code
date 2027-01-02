@@ -20,7 +20,7 @@ import { useProjectCommands } from "../../store/flow";
 import { refusalText, saveTaskRetry } from "../../store/work-actions";
 import { atWork } from "../../lib/progress";
 import { DialogActions, Modal } from "../../ui/dialog";
-import { Choice, Field, FormError, TextArea } from "../../ui/form";
+import { Choice, ChoiceRow, Field, FormError, TextArea, Tick } from "../../ui/form";
 import { Button, Select } from "../../ui/primitives";
 import { ProjectTrustNotice } from "../ProjectTrust";
 import { PresetField } from "../presets/PresetMenu";
@@ -111,14 +111,14 @@ export function AssignDialog({ task: given, fresh = false, onClose }: { task: Li
         }}
       >
         {sessions.length > 0 && (
-          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="맡길 세션">
+          <ChoiceRow label="맡길 세션">
             <Choice checked={target === "new"} onClick={() => setTarget("new")} disabled={busy}>
               새 세션
             </Choice>
             <Choice checked={target === "session"} onClick={() => setTarget("session")} disabled={busy}>
               기존 세션
             </Choice>
-          </div>
+          </ChoiceRow>
         )}
 
         {untrusted && <ProjectTrustNotice {...untrusted} />}
@@ -160,10 +160,7 @@ export function AssignDialog({ task: given, fresh = false, onClose }: { task: Li
           <TextArea rows={3} value={text} onChange={(e) => setText(e.target.value)} disabled={busy} placeholder="예: 화면은 건드리지 말고 원인부터 알려 주세요" />
         </Field>
         {checks && (
-          <label className="flex cursor-pointer items-center gap-2 text-13 text-text">
-            <input type="checkbox" checked={retry} disabled={busy} onChange={(e) => setRetry(e.target.checked)} className="accent-accent" />
-            일을 마치면 검사하고, 실패하면 {RETRIES}번까지 돌려보내기
-          </label>
+          <Tick checked={retry} disabled={busy} onChange={setRetry}>일을 마치면 검사하고, 실패하면 {RETRIES}번까지 돌려보내기</Tick>
         )}
         <Preview task={task} to={target === "session" && chosen ? { session: chosen.key } : { provider: provider?.id ?? "" }} added={Boolean(text.trim())} />
 
@@ -172,9 +169,11 @@ export function AssignDialog({ task: given, fresh = false, onClose }: { task: Li
             <>
               {error}
               {noTree && (
-                <Button size="24" className="touch-hit mt-2 flex w-fit" onClick={() => useUI.getState().setFlowDialog({ kind: "worktrees", project: task.project })}>
-                  <FolderGit2 size={12} aria-hidden /> Worktree 목록 보기
-                </Button>
+                <span className="mt-2 block">
+                  <Button size="24" onClick={() => useUI.getState().setFlowDialog({ kind: "worktrees", project: task.project })}>
+                    <FolderGit2 size={12} aria-hidden /> Worktree 목록 보기
+                  </Button>
+                </span>
               )}
             </>
           )}
@@ -248,7 +247,7 @@ function Preview({ task, to, added }: { task: ListedTask; to: { session: string 
   }, [open, task.project, task.id, task.updated, kind, id]);
   return (
     <div>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="inline-flex items-center gap-1 text-12 text-dim hover:text-text cursor-pointer">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="touch-hit inline-flex h-24px touch:h-32px items-center gap-1 text-12 text-dim hover:text-text cursor-pointer">
         <ChevronRight size={13} className={cn("transition-transform", open && "rotate-90")} /> 보낼 내용 보기
       </button>
       {open && (

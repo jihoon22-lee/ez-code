@@ -20,7 +20,7 @@ export function FlowFold({ workspace, session }: { workspace: string; session?: 
   return (
     // For a finger the heading is a row of its own, so far from the first button
     // below it that neither takes a touch meant for the other.
-    <section aria-label="변경과 PR" className="space-y-1.5 max-md:space-y-[12px] pointer-coarse:space-y-[12px]">
+    <section aria-label="변경과 PR" className="space-y-1.5 touch:space-y-[12px]">
       {/* It can take the focus of its button for the next step when that goes. */}
       <div tabIndex={-1} className="flex items-center gap-2">
         <button
@@ -28,7 +28,7 @@ export function FlowFold({ workspace, session }: { workspace: string; session?: 
           data-flow-fold=""
           aria-expanded={!folded}
           onClick={() => fold(!folded)}
-          className="flex min-w-0 flex-1 max-md:min-h-[44px] pointer-coarse:min-h-[44px] cursor-pointer items-center gap-1 text-left text-12 text-dim hover:text-text"
+          className="flex min-w-0 flex-1 touch:min-h-[44px] cursor-pointer items-center gap-1 text-left text-12 text-dim hover:text-text"
         >
           <ChevronRight size={13} aria-hidden className={cn("shrink-0 transition-transform motion-reduce:transition-none", !folded && "rotate-90")} />
           <span className="shrink-0 font-semibold">변경과 PR</span>

@@ -5,7 +5,7 @@ import type { Project, Provider, Session } from "../../lib/types";
 import { workspaceLabel } from "../../lib/utils";
 import { toast } from "../../store/toast-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
-import { Modal } from "../../ui/dialog";
+import { DialogActions, Modal } from "../../ui/dialog";
 import { Badge, Button, EmptyState, IconButton, Input, Select } from "../../ui/primitives";
 
 export interface NativeAutomationAction {
@@ -295,7 +295,7 @@ function WorkspaceAutomations({
 
   return (
     <div className="space-y-3" data-native-automations>
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-panel px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 touch:gap-y-[12px] rounded-xl border border-border bg-panel px-3 py-2.5">
         {selectors}
         <div className="flex items-center gap-1.5 shrink-0">
           <IconButton aria-label="자동화 새로고침" title="새로고침" onClick={() => void reload()}>
@@ -360,16 +360,16 @@ function WorkspaceAutomations({
                 data-automation-id={item.id}
                 className="rounded-xl border border-border bg-panel p-3.5 flex flex-col gap-2"
               >
-                <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex flex-wrap items-start justify-between gap-2 touch:gap-y-[12px]">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-14 text-text truncate">
                         {item.name || item.title || item.id}
                       </span>
-                      <Badge className={paused ? "text-dim bg-panel2 border-border" : "text-success bg-success/12 border-success/35"}>
+                      <Badge tone={paused ? "neutral" : "ok"}>
                         {item.status === "done" ? "완료" : paused ? "일시 중지" : "활성"}
                       </Badge>
-                      <Badge className="font-mono text-dim bg-panel2 border-border">{act.kind}</Badge>
+                      <Badge className="font-mono">{act.kind}</Badge>
                       <span className="text-12 font-mono text-faint">{[triggerText, item.trigger?.tz ?? item.tz].filter(Boolean).join(" · ")}</span>
                       {item.timeout ? (
                         <span className="text-12 font-mono text-faint">제한 {item.timeout}</span>
@@ -419,8 +419,7 @@ function WorkspaceAutomations({
                     </Button>
                     <Button
                       size="24"
-                      variant="ghost"
-                      className="hover:text-danger"
+                      variant="ghost-danger"
                       disabled={busy}
                       onClick={() => setDeleting(item)}
                     >
@@ -437,7 +436,7 @@ function WorkspaceAutomations({
       <Modal
         open={Boolean(editor)}
         onOpenChange={(open) => { if (!open) setEditor(null); }}
-        title={editor?.mode === "edit" ? "OpenCode 자동화 인라인 편집" : "새 OpenCode 자동화"}
+        title={editor?.mode === "edit" ? "OpenCode 자동화 편집" : "새 OpenCode 자동화"}
         description="선택한 작업 경로와 소유 세션의 권한으로 실행됩니다. 프롬프트를 실행하면 모델 사용료가 발생할 수 있습니다."
       >
         {editor && (
@@ -518,12 +517,12 @@ function WorkspaceAutomations({
                 required
               />
             </div>
-            <div className="flex justify-end gap-2 pt-1">
+            <DialogActions>
               <Button type="button" variant="ghost" onClick={() => setEditor(null)}>취소</Button>
               <Button type="submit" variant="primary" disabled={saving || loading || !supported || !!error || (editor.mode === "create" && !editor.sessionID)}>
                 {saving ? "저장 중…" : editor.mode === "edit" ? "수정 저장" : "만들기"}
               </Button>
-            </div>
+            </DialogActions>
           </form>
         )}
       </Modal>

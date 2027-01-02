@@ -141,7 +141,7 @@ test("휴대폰: 서랍과 도구를 먼저 닫고, 거기서 연 세션에서�
   await nav("변경").tap();
   await expect(sheet).toBeVisible();
   await sheet.getByRole("button", { name: "검토" }).first().tap();
-  const review = page.getByRole("dialog", { name: "변경 사항 리뷰" });
+  const review = page.getByRole("dialog", { name: "변경 검토" });
   await expect(review).toBeVisible();
   await expectAt(page, sessionAt(other), 2);
   await page.goBack();

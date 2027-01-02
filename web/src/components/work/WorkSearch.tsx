@@ -123,7 +123,7 @@ function Hit({ hit, query, place, open }: { hit: WorkHit; query: string; place?:
       data-work-hit={hit.id}
       aria-current={open || undefined}
       onClick={() => useUI.getState().showWorkItem({ kind: hit.kind, project: hit.project, id: hit.id })}
-      className={cn("w-full flex items-start gap-2.5 px-3.5 py-2.5 text-left text-13 leading-[1.45] cursor-pointer transition-colors -outline-offset-2", open ? "bg-panel2" : "hover:bg-panel2/60")}
+      className={cn("w-full flex items-start gap-2.5 px-3.5 py-2.5 touch:py-[13px] text-left text-13 leading-[1.45] cursor-pointer transition-colors -outline-offset-2", open ? "bg-panel2" : "hover:bg-panel2/60")}
     >
       <span className="h-[1.45em] flex items-center shrink-0">{hit.status ? <StatusMark status={hit.status} /> : <StickyNote size={14} aria-hidden className="text-faint" />}</span>
       <span className="flex-1 min-w-0 flex flex-col gap-0.5">

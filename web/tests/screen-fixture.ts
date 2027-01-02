@@ -2,7 +2,9 @@
 // one of which asks for a permission and one of which asks a question. It is
 // made up, and it stays as it is: the numbers of two releases can only be
 // compared while they look at the same work.
+import type { ContextUsage } from "../src/lib/context-usage";
 import type { TelemetrySettings } from "../src/lib/diagnostics";
+import type { PromptSnippet } from "../src/lib/snippets";
 import type { AttentionItem, Message, Project, ProgressSummary, Provider, Session, StateSnapshot } from "../src/lib/types";
 import type { ProjectWork, TaskRow } from "../src/lib/wire.gen";
 import { usageReply } from "./usage-fixture";
@@ -186,7 +188,7 @@ export function screenReply(world: ScreenWorld, url: URL): unknown {
   if (path === "/api/system/updates/state") return { mode: "open" };
   if (path === "/api/ui-guide") return { enabled: true, sessions: {} };
   if (path === "/api/presets") return [];
-  if (path === "/api/snippets") return { items: [] };
+  if (path === "/api/snippets") return [] satisfies PromptSnippet[];
   if (path === "/api/pulls") return [];
   if (path === "/api/github/hosts") return { hosts: [] };
   if (path === "/api/integrations/bench/status") return { state: "disabled", enabled: false, port: 0 };
@@ -204,7 +206,12 @@ export function screenReply(world: ScreenWorld, url: URL): unknown {
     ],
   };
   if (about("queue")) return { items: [], revision: 1 };
-  if (about("context-usage")) return { known: true, used: 31730, limit: 200000 };
+  if (about("context-usage")) return {
+    session: focus, provider: "oc", compacted: false, compactionCount: 0, estimatedTotal: 30_900,
+    window: { measured: 31_730, limit: 200_000, compactionTrigger: 180_000, reserve: 20_000, model: { id: "claude-sonnet-4-5", providerID: "anthropic" } },
+    cache: { last: { input: 1_900, cacheRead: 29_400, cacheWrite: 430 }, session: { input: 41_000, cacheRead: 612_000, cacheWrite: 38_000 }, misses: 1 },
+    buckets: [{ id: "chat", tokens: 17_200, count: 24 }, { id: "files", tokens: 8_600, count: 5 }, { id: "baseline", tokens: 4_100, count: 1 }, { id: "agents_local", tokens: 1_000, count: 1 }],
+  } satisfies ContextUsage;
   if (about("boundary")) return { transfers: [], settled: {} };
   if (about("boundary/grants")) return { session: focus, limit: 20, grants: [] };
   if (about("checkpoints")) return { items: [], checkpoints: [] };

@@ -9,7 +9,7 @@ import {
   type NativeEventProviderCounts,
   type NativeEventTypeCount,
 } from "../../lib/diagnostics";
-import { Badge } from "../../ui/primitives";
+import { Badge, type BadgeTone } from "../../ui/primitives";
 import { useElementWidth } from "../../ui/charts/use-width";
 import { Segmented } from "../usage/controls";
 import { Section, When } from "./parts";
@@ -22,10 +22,7 @@ const FILTERS: { id: EventTypeFilter; label: string }[] = [
   { id: "unknown", label: "모르는 종류" },
 ];
 
-const HANDLING_TONE: Record<string, string> = {
-  handled: "text-success bg-success/12 border-success/35",
-  unknown: "text-warning bg-warning/12 border-warning/35",
-};
+const HANDLING_TONE: Record<string, BadgeTone> = { handled: "ok", unknown: "warn" };
 
 function count(n: number | undefined): string {
   return (n ?? 0).toLocaleString("ko-KR");
@@ -34,7 +31,7 @@ function count(n: number | undefined): string {
 function Handling({ handling }: { handling: string }) {
   return (
     <span title={eventHandlingDetail(handling) || undefined}>
-      <Badge className={HANDLING_TONE[handling]}>{eventHandlingLabel(handling)}</Badge>
+      <Badge tone={HANDLING_TONE[handling]}>{eventHandlingLabel(handling)}</Badge>
     </span>
   );
 }
@@ -109,7 +106,7 @@ function ProviderEvents({ counts, filter, now, wide }: { counts: NativeEventProv
         <span className="text-12 text-dim tabular-nums">
           {count(counts.total)}건 · 종류 {count((counts.types ?? []).length)}개
         </span>
-        {unknown > 0 && <Badge className={HANDLING_TONE.unknown}>모르는 종류 {count(unknown)}개</Badge>}
+        {unknown > 0 && <Badge tone={HANDLING_TONE.unknown}>모르는 종류 {count(unknown)}개</Badge>}
       </div>
       {counts.untyped > 0 && (
         <p className="mt-1 text-12 text-warning">종류가 없거나 형식이 맞지 않는 이벤트 {count(counts.untyped)}건은 종류 이름 없이 셌습니다.</p>

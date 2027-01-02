@@ -16,7 +16,7 @@ import { startHere } from "../store/start-from";
 import { useUI } from "../store/ui-store";
 import type { CollectionFilter } from "../store/ui/screen";
 import { Ago } from "../ui/elapsed";
-import { Badge, Button, EmptyState } from "../ui/primitives";
+import { Badge, Button, EmptyState, IconButton } from "../ui/primitives";
 import { AttentionCard } from "./AttentionCard";
 import { Heading, MoreRows } from "./overview-parts";
 import { GroupCount } from "./SessionProgress";
@@ -64,13 +64,13 @@ function Overview() {
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 touch:gap-y-[18px]">
         <div>
           <h1 className="text-20 font-bold text-text tracking-tight">{t("overview.title")}</h1>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-13 text-dim tabular-nums">
             <span>{t("overview.projectsCount", { count: projects.length })}</span>
             <span>{t("overview.sessionsCount", { count: roots.length })}</span>
-            <button type="button" onClick={() => openProviders()} className="inline-flex items-center gap-1.5 hover:text-text cursor-pointer">
+            <button type="button" onClick={() => openProviders()} className="touch-hit inline-flex items-center gap-1.5 hover:text-text cursor-pointer">
               <span className={cn("h-2 w-2 rounded-full", online > 0 ? "bg-success" : "bg-danger")} />
               <span>
                 {t("overview.providersRunning", { online, registered })}
@@ -83,10 +83,10 @@ function Overview() {
         </Button>
       </div>
 
-      {(projects.length === 0 || online === 0) && (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-lg bg-accent/10 border border-accent/30 text-13">
+      {(projects.length === 0 || registered === 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-lg bg-panel border border-border text-13">
           <div className="flex items-center gap-2 text-text">
-            <Sparkles size={15} className="text-accent shrink-0" />
+            <Sparkles size={15} className="text-dim shrink-0" />
             <span>{t("overview.onboardingBanner")}</span>
           </div>
           <Button size="24" variant="primary" onClick={() => setOnboardingOpen(true)}>
@@ -100,10 +100,10 @@ function Overview() {
         </Suspense>
       )}
 
-      {online === 0 && (
-        <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-warning/10 border border-warning/35 text-13">
+      {registered > 0 && online === 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-lg bg-warning/10 border border-warning/35 text-13">
           <div className="flex items-center gap-2 text-warning">
-            <Server size={15} />
+            <Server size={15} className="shrink-0" />
             <span>{t("overview.noProviders")}</span>
           </div>
           <Button size="24" variant="secondary" onClick={() => openProviders()}>
@@ -243,13 +243,9 @@ function RequestGroup({ placeOf }: { placeOf: (s: ListedSession) => string }) {
         <ScheduleNoticeCard key={item.id} item={item} projects={projects} onEdit={() => editSchedule(item.id)} />
       ))}
       {rest > 0 && (
-        <button
-          type="button"
-          onClick={() => openCollection("attention")}
-          className="w-full py-2 rounded-lg border border-border bg-panel/60 hover:bg-panel2 text-13 text-dim hover:text-text cursor-pointer transition-colors"
-        >
+        <Button className="w-full" onClick={() => openCollection("attention")}>
           {rest}건 더 보기
-        </button>
+        </Button>
       )}
       <FormRows keys={forms} placeOf={placeOf} />
     </section>
@@ -441,11 +437,11 @@ const ProjectCard = memo(function ProjectCard({
             {shortPath(p.directory)}
           </div>
         </div>
-        <div className="flex items-center gap-1 shrink-0">
-          <Button size="24" variant="ghost" title="프로젝트 설정" onClick={() => openProjectSettings(p.id)}>
+        <div className="flex items-center gap-1 touch:gap-2 shrink-0">
+          <IconButton size="bar" title="프로젝트 설정" onClick={() => openProjectSettings(p.id)}>
             <Settings2 size={13} />
-          </Button>
-          <Button size="24" variant="secondary" onClick={() => openDraftSession(p.id)} disabled={!canStart}>
+          </IconButton>
+          <Button size="24" onClick={() => openDraftSession(p.id)} disabled={!canStart}>
             <Plus size={12} /> 세션
           </Button>
         </div>
@@ -454,7 +450,7 @@ const ProjectCard = memo(function ProjectCard({
       <div className="flex flex-wrap items-center gap-1.5">
         {p.workspaces.map((ws) => (
           // A long branch name shortens inside the card; the whole name is the tooltip.
-          <Badge key={ws.id} className="font-mono text-12 min-w-0 max-w-full shrink" title={workspaceLabel(ws)}>
+          <Badge key={ws.id} long className="font-mono" title={workspaceLabel(ws)}>
             <GitBranch size={10} className="shrink-0" />
             <span data-workspace-label className="truncate">{workspaceLabel(ws)}</span>
           </Badge>
@@ -485,7 +481,7 @@ function ProjectPanelStatus({ project, workspace }: { project: string; workspace
           data-project-surfaces={panels.surfaces}
           onClick={() => openToolFor(project, workspace, "surfaces")}
           title="프로젝트·작업 경로 Surface 보기"
-          className="cursor-pointer"
+          className="touch-hit inline-flex cursor-pointer"
         >
           <Badge className="hover:border-border2">
             <LayoutPanelTop size={10} /> Surface {panels.surfaces}
@@ -494,7 +490,7 @@ function ProjectPanelStatus({ project, workspace }: { project: string; workspace
       )}
       {panels.pending > 0 && (
         <span data-project-forms={panels.pending}>
-          <Badge className="text-status-input bg-status-input/12 border-status-input/30">입력 대기 {panels.pending}</Badge>
+          <Badge tone="warn">입력 대기 {panels.pending}</Badge>
         </span>
       )}
     </>

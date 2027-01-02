@@ -67,7 +67,7 @@ function ReviewButton({ task, project }: { task: Task; project: string }) {
   const known = useAppStore((s) => Boolean(session && s.sessionsByKey[session]));
   if (!known || !task.criteria.length || (task.status !== "doing" && task.status !== "review")) return null;
   return (
-    <Button size="24" className="touch-hit ml-auto" title="다른 세션이 변경을 완료 조건에 맞춰 봅니다" onClick={() => useUI.getState().setWorkDialog({ kind: "review", task: { ...task, project } })}>
+    <Button size="24" title="다른 세션이 변경을 완료 조건에 맞춰 봅니다" onClick={() => useUI.getState().setWorkDialog({ kind: "review", task: { ...task, project } })}>
       <SearchCheck size={12} aria-hidden /> 리뷰 맡기기
     </Button>
   );
@@ -92,7 +92,7 @@ function Criterion({ criterion: c, draft, base, editor }: { criterion: TaskCrite
   }
 
   return (
-    <li className="flex items-start gap-1.5" data-criterion={met ? (byAgent ? "agent" : "user") : "open"}>
+    <li className="flex items-start gap-1.5 touch:gap-[13px] touch:py-2" data-criterion={met ? (byAgent ? "agent" : "user") : "open"}>
       <button
         type="button"
         role="checkbox"
@@ -143,7 +143,7 @@ function NewCriterion({ task, editor }: { task: Task; editor: TaskEditor }) {
   }
   return (
     <div className="space-y-1.5">
-      <div className="flex items-start gap-1.5">
+      <div className="flex items-start gap-1.5 touch:gap-[13px]">
         <Plus size={14} aria-hidden className="mt-[7px] mx-0.5 shrink-0 text-faint" />
         <GrowingText
           aria-label="완료 조건 추가"
@@ -158,10 +158,10 @@ function NewCriterion({ task, editor }: { task: Task; editor: TaskEditor }) {
             e.preventDefault();
             void add();
           }}
-          className="px-1.5 py-[3px] text-13 leading-normal border-transparent hover:border-border focus:border-accent focus:bg-bg"
+          className="px-1.5 py-[3px] text-13 leading-normal bg-transparent border-transparent hover:border-border focus:border-accent focus:bg-bg"
         />
         {text.trim() && (
-          <Button size="24" className="touch-hit mt-0.5" onClick={() => void add()}>
+          <Button size="24" className="mt-0.5" onClick={() => void add()}>
             추가
           </Button>
         )}

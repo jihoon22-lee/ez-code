@@ -1,7 +1,6 @@
 import { AlertTriangle, Plus, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../../lib/api";
-import { cn } from "../../lib/utils";
 import {
   blankForm,
   browserZone,
@@ -25,6 +24,7 @@ import { useUI } from "../../store/ui-store";
 import { useWork } from "../../store/work";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Button, EmptyState, IconButton } from "../../ui/primitives";
+import { segment, SEGMENTS } from "../../ui/segment";
 import { useKeptScroll } from "../use-kept-scroll";
 import { NativeAutomationsSection } from "./NativeAutomationsSection";
 import { ScheduleDialog } from "./ScheduleDialog";
@@ -228,16 +228,13 @@ export function SchedulesView() {
           )}
         </div>
         {showNativeAutomations && (
-          <div className="inline-flex rounded-lg border border-border bg-panel2 p-0.5" role="tablist" aria-label="예약 유형">
+          <div className={SEGMENTS} role="tablist" aria-label="예약 유형">
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === "schedules"}
               onClick={() => setSectionTab("schedules")}
-              className={cn(
-                "rounded-md px-3 py-1 text-12 font-medium transition-colors cursor-pointer",
-                activeTab === "schedules" ? "bg-panel text-text shadow-xs" : "text-dim hover:text-text",
-              )}
+              className={segment(activeTab === "schedules")}
             >
               ez-code 예약 실행
             </button>
@@ -246,10 +243,7 @@ export function SchedulesView() {
               role="tab"
               aria-selected={activeTab === "automations"}
               onClick={() => setSectionTab("automations")}
-              className={cn(
-                "rounded-md px-3 py-1 text-12 font-medium transition-colors cursor-pointer",
-                activeTab === "automations" ? "bg-panel text-text shadow-xs" : "text-dim hover:text-text",
-              )}
+              className={segment(activeTab === "automations")}
             >
               OpenCode 자동화
             </button>

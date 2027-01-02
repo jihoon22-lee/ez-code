@@ -5,7 +5,7 @@ import type { SessionAudio, VoiceKind } from "../lib/session-audio";
 import type { Session } from "../lib/types";
 import { cn } from "../lib/utils";
 import { toast } from "../store/toast-store";
-import { Modal } from "../ui/dialog";
+import { DialogActions, Modal } from "../ui/dialog";
 import { Button, Select } from "../ui/primitives";
 import { BARE_ICON } from "./composer/bare-button";
 
@@ -155,10 +155,10 @@ export function VoiceControls({ audio, session, onText, settings, onSettings }: 
               ) : <p className="text-13 text-dim">이 기능에 사용할 수 있는 모델이 없습니다.</p>}
             </div>
           ))}
-          <div className="flex justify-end gap-2">
+          <DialogActions>
             <Button variant="ghost" disabled={audio.loading} onClick={audio.reload}>다시 확인</Button>
             <Button variant="primary" onClick={() => onSettings(false)}>확인</Button>
-          </div>
+          </DialogActions>
         </div>
       </Modal>
     </>

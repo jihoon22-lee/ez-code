@@ -60,7 +60,7 @@ function CiLine({ workspace, session, pull, check }: { workspace: string; sessio
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
       <span className="flex min-w-0 flex-1 basis-40 items-baseline gap-1.5">
         <MarkIcon mark={mark} size={12} className="translate-y-0.5" />
-        <span className="min-w-0 break-words break-keep">
+        <span className="min-w-0 break-words">
           <span className="text-text">{name}</span> {text}
           {check.state === "running" && check.started ? (
             <>

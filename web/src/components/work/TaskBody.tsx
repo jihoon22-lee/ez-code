@@ -35,7 +35,7 @@ export function TaskBody({ task, editor, project }: { task: Task; editor: TaskEd
       title="내용"
       extra={
         task.body && (
-          <Button size="24" variant="ghost" className="touch-hit" onClick={() => setFrom(task.body)}>
+          <Button size="24" variant="ghost" onClick={() => setFrom(task.body)}>
             <Pencil size={12} aria-hidden /> 편집
           </Button>
         )
@@ -99,7 +99,7 @@ function Writing({ task, editor, draft: key, from, onClose }: { task: Task; edit
           />
           {task.body !== from && !busy && <p className="text-13 text-warning">쓰는 동안 다른 곳에서 내용이 바뀌었습니다. 저장을 누르면 두 글을 보고 고를 수 있습니다.</p>}
           {failed?.problem && <Trouble text={failed.problem} />}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 touch:gap-y-[12px]">
             <Button variant="primary" disabled={busy} onClick={() => void save(from)}>
               {busy ? "저장하는 중…" : "저장"}
             </Button>

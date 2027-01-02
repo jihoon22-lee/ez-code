@@ -13,12 +13,15 @@ import { useElementWidth } from "../../ui/charts/use-width";
 import { IconButton, Input, Select } from "../../ui/primitives";
 
 const PAGE_ROOTS = 50;
+/** What the session's name gets at least. With less room the table scrolls sideways beside it. */
+const NAME_WIDTH = 210;
 /**
- * Below this table width, 추론 moves into tooltips and the two cache columns
- * merge (1280 px with the sidebar open). At 1440 with the sidebar the full set
- * stays: the fixed columns take 884 px, leaving the session about 210 px.
+ * The table widths from which on there is room for more columns beside the
+ * name: the speed first, then 추론 and the two cache columns on their own.
+ * Before that they stand in the tooltips of 출력 and 캐시.
  */
-const COMPACT_BELOW = 1060;
+const SPEED_FROM = 1040;
+const ALL_FROM = 1170;
 
 interface Column {
   key: SortKey;
@@ -27,9 +30,9 @@ interface Column {
   cost?: boolean;
   /** Fixed width in px; the session column takes the rest. */
   width?: number;
-  /** Shown only in the wide table / only in the compact one. */
-  wide?: boolean;
-  compact?: boolean;
+  /** Shown from this width of the table on / only below it. */
+  from?: number;
+  below?: number;
   title?: string;
 }
 
@@ -42,13 +45,13 @@ const COLUMNS: Column[] = [
   { key: "turns", label: "턴", numeric: true, width: 44, title: "토큰을 보고한 모델 응답 수" },
   { key: "input", label: "입력", numeric: true, width: 60 },
   { key: "output", label: "출력", numeric: true, width: 60 },
-  { key: "reasoning", label: "추론", numeric: true, width: 58, wide: true },
-  { key: "cacheRead", label: "캐시 읽기", numeric: true, width: 68, wide: true },
-  { key: "cacheWrite", label: "캐시 쓰기", numeric: true, width: 68, wide: true },
-  { key: "cache", label: "캐시", numeric: true, width: 62, compact: true, title: "캐시 읽기 + 캐시 쓰기 (칸에 마우스를 올리면 나눠 표시)" },
+  { key: "reasoning", label: "추론", numeric: true, width: 58, from: ALL_FROM },
+  { key: "cacheRead", label: "캐시 읽기", numeric: true, width: 68, from: ALL_FROM },
+  { key: "cacheWrite", label: "캐시 쓰기", numeric: true, width: 68, from: ALL_FROM },
+  { key: "cache", label: "캐시", numeric: true, width: 62, below: ALL_FROM, title: "캐시 읽기 + 캐시 쓰기 (칸에 마우스를 올리면 나눠 표시)" },
   { key: "total", label: "합계", numeric: true, width: 66, title: "입력 + 출력 + 추론 + 캐시 읽기 + 캐시 쓰기" },
   { key: "cost", label: "비용", numeric: true, cost: true, width: 62, title: "Provider가 보고한 값" },
-  { key: "tokPerSec", label: "속도", numeric: true, width: 76, wide: true, title: "생성 속도 (실측: TTFT·도구 제외 / ~: 과거 기록 추정)" },
+  { key: "tokPerSec", label: "속도", numeric: true, width: 76, from: SPEED_FROM, title: "생성 속도 (실측: TTFT·도구 제외 / ~: 과거 기록 추정)" },
   { key: "context", label: "컨텍스트", width: 88, title: CONTEXT_TITLE },
   { key: "last", label: "최근 활동", width: 68 },
 ];
@@ -140,8 +143,8 @@ function ContextCell({ row, compact }: { row: UsageSessionRow; compact?: boolean
 /**
  * Sessions of the range with sortable columns, a text filter, sub-agents
  * nested under their root (expandable, roots show the roll-up), and paging
- * by root. Below COMPACT_BELOW px the low-value columns fold into tooltips so
- * the session and model stay readable; on phones rows become cards.
+ * by root. In a narrow table the low-value columns fold into tooltips so the
+ * session and model stay readable; on a phone it is a list.
  */
 export function UsageSessionTable({
   rows,
@@ -181,8 +184,9 @@ export function UsageSessionTable({
   const current = Math.min(page, Math.max(0, pages.length - 1));
   const visible = pages[current] ?? [];
   const rootCount = lines.filter((l) => l.depth === 0).length;
-  const compact = width > 0 && width < COMPACT_BELOW;
-  const columns = COLUMNS.filter((c) => (showCost || !c.cost) && (compact ? !c.wide : !c.compact));
+  // 0 until the table has been measured.
+  const room = width || Infinity;
+  const columns = COLUMNS.filter((c) => (showCost || !c.cost) && room >= (c.from ?? 0) && (!c.below || room < c.below));
 
   const setSortKey = (key: SortKey) => {
     setPage(0);
@@ -258,7 +262,7 @@ export function UsageSessionTable({
         <span>
           {current * PAGE_ROOTS + 1}–{Math.min(rootCount, (current + 1) * PAGE_ROOTS)} / {rootCount}
         </span>
-        <div className="flex items-center gap-0.5 max-md:gap-4 pointer-coarse:gap-4">
+        <div className="flex items-center gap-0.5 touch:gap-4">
           <IconButton size="bar" aria-label="이전 페이지" disabled={current === 0} onClick={() => setPage(current - 1)}>
             <ChevronLeft size={14} />
           </IconButton>
@@ -298,13 +302,13 @@ export function UsageSessionTable({
         {visible.length === 0 ? (
           empty
         ) : (
-          <ul className="space-y-2 px-3 pb-3">
+          <ul className="divide-y divide-border border-t border-border">
             {visible.map((line) => {
               const m = shownMetrics(line);
               const r = line.row;
               const live = r.state === "live";
               return (
-                <li key={r.key} data-session={r.key} style={{ marginLeft: line.depth * 14 }}>
+                <li key={r.key} data-session={r.key}>
                   <div
                     role={live ? "button" : undefined}
                     tabIndex={live ? 0 : undefined}
@@ -318,7 +322,8 @@ export function UsageSessionTable({
                         onOpen(r.key);
                       }
                     }}
-                    className={cn("rounded-lg border border-border bg-panel2/50 px-3 py-2.5", live && "cursor-pointer active:bg-panel2")}
+                    className={cn("py-3 pr-4", live && "cursor-pointer active:bg-panel2")}
+                    style={{ paddingLeft: 14 + line.depth * 14 }}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -363,7 +368,7 @@ export function UsageSessionTable({
                         </div>
                       ))}
                     </dl>
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-border pt-2 text-12 text-faint">
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-12 text-faint">
                       <span className="flex items-center gap-2">
                         {expander(line)}
                         <span className="tabular-nums" title={r.last ? new Date(r.last).toLocaleString("ko-KR") : undefined}>
@@ -406,7 +411,7 @@ export function UsageSessionTable({
         empty
       ) : (
         <div className="max-h-[640px] overflow-auto border-t border-border">
-          <table className={cn("w-full table-fixed border-separate border-spacing-0 text-12", compact ? "min-w-[880px]" : "min-w-[1040px]")}>
+          <table className="w-full table-fixed border-separate border-spacing-0 text-12" style={{ minWidth: columns.reduce((sum, c) => sum + (c.width ?? 0), NAME_WIDTH) }}>
             <colgroup>
               {columns.map((c) => (
                 <col key={c.key} style={c.width ? { width: c.width } : undefined} />
@@ -423,15 +428,15 @@ export function UsageSessionTable({
                       aria-sort={active ? (sort.desc ? "descending" : "ascending") : "none"}
                       title={c.title}
                       className={cn(
-                        "sticky top-0 z-10 border-b border-border bg-panel px-1.5 py-0 font-medium text-faint whitespace-nowrap",
+                        "sticky top-0 border-b border-border bg-panel px-1.5 py-0 font-medium text-faint whitespace-nowrap",
                         c.numeric ? "text-right" : "text-left",
-                        i === 0 && "left-0 z-20 pl-4",
+                        i === 0 ? "left-0 z-20 pl-4" : "z-10",
                       )}
                     >
                       <button
                         type="button"
                         onClick={() => setSortKey(c.key)}
-                        className={cn("inline-flex h-32px items-center gap-1 hover:text-text cursor-pointer", c.numeric && "flex-row-reverse", active && "text-text")}
+                        className={cn("touch-hit inline-flex h-32px items-center gap-1 hover:text-text cursor-pointer", c.numeric && "flex-row-reverse", active && "text-text")}
                       >
                         {c.label}
                         {active ? sort.desc ? <ArrowDown size={11} /> : <ArrowUp size={11} /> : <span className="w-[11px]" />}
@@ -500,7 +505,7 @@ export function UsageSessionTable({
                     </td>
                   ),
                   input: num("input", m.input),
-                  output: num("output", m.output, compact ? `출력 ${formatExact(m.output)} · 추론 ${formatExact(m.reasoning)} (별도)` : undefined),
+                  output: num("output", m.output, room < ALL_FROM ? `출력 ${formatExact(m.output)} · 추론 ${formatExact(m.reasoning)} (별도)` : undefined),
                   reasoning: num("reasoning", m.reasoning),
                   cacheRead: num("cacheRead", m.cacheRead),
                   cacheWrite: num("cacheWrite", m.cacheWrite),

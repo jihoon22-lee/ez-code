@@ -83,7 +83,7 @@ function LatestVersion({ owner, running }: { owner: string; running: string }) {
   return (
     <>
       <Row title={`현재 실행 중: ${running}`} detail={data && `마지막 확인 성공 · ${new Date(data.at).toLocaleString()}`}>
-        <Button size="24" className="touch-hit" disabled={loading} onClick={() => requested ? again() : setRequested(true)}>
+        <Button size="24" disabled={loading} onClick={() => requested ? again() : setRequested(true)}>
           {loading ? "최신 버전 확인 중…" : error ? "최신 버전 다시 확인" : "최신 버전 확인"}
         </Button>
       </Row>
@@ -112,7 +112,7 @@ function LoadRelease({ release }: { release: StagedRelease }) {
     <li className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3.5 py-3 text-12">
       <span className="min-w-0 break-all font-mono text-13 text-text">{version}</span>
       {release.current ? <span className="shrink-0 text-dim">현재 Daemon</span> : usable ? (
-        <Button size="24" className="touch-hit shrink-0" onClick={() => void copyText(command, "교체 명령을")}>
+        <Button size="24" className="shrink-0" onClick={() => void copyText(command, "교체 명령을")}>
           <Copy size={12} /> 교체 명령 복사
         </Button>
       ) : <span className="shrink-0 text-warning">설치 파일 확인 필요</span>}
@@ -159,8 +159,8 @@ export function UpdateSection() {
         {status && (
           <div className="space-y-2 px-3.5 py-3">
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              <span className="min-w-0 flex-1 basis-56 text-12 text-dim break-keep">새 버전으로 바꾸기 전에, 실행 중인 세션처럼 기다려야 할 것이 있는지 확인합니다.</span>
-              <Button size="24" className="touch-hit" disabled={local.loading || changing} onClick={() => inspect ? local.again() : setInspect(true)}>
+              <span className="min-w-0 flex-1 basis-56 text-12 text-dim">새 버전으로 바꾸기 전에, 실행 중인 세션처럼 기다려야 할 것이 있는지 확인합니다.</span>
+              <Button size="24" disabled={local.loading || changing} onClick={() => inspect ? local.again() : setInspect(true)}>
                 {local.loading ? "확인 중…" : "교체 준비 상태 확인"}
               </Button>
             </div>
@@ -187,7 +187,7 @@ export function UpdateSection() {
         <Group title={ADMISSION_TITLE} holds={all}>
           {locked ? (
             <Row detail={<span role="status">{mode ? UPDATE_MODE_TEXT[mode] : "상태를 확인하고 있습니다."}</span>}>
-              {mode === "unavailable" && <Button size="24" className="touch-hit" onClick={() => void admission.refresh()}>상태 다시 확인</Button>}
+              {mode === "unavailable" && <Button size="24" onClick={() => void admission.refresh()}>상태 다시 확인</Button>}
             </Row>
           ) : (
             <SwitchRow

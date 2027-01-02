@@ -81,7 +81,7 @@ export function PresetField({ className, ...props }: Parameters<typeof PresetMen
       <PresetMenu
         {...props}
         className={cn(
-          "inline-flex h-32px w-full items-center gap-1.5 rounded-md border border-border bg-panel2 px-2 text-13 hover:border-border2 cursor-pointer disabled:cursor-not-allowed disabled:opacity-45",
+          "touch-hit inline-flex h-32px w-full items-center gap-1.5 rounded-md border border-border bg-panel2 px-2 text-13 hover:border-border2 cursor-pointer disabled:cursor-not-allowed disabled:opacity-45",
           props.value ? "text-text" : "text-dim hover:text-text",
         )}
       />

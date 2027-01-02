@@ -71,7 +71,7 @@ export function ProgressLine({
             aria-controls={open ? panel : undefined}
             title={open ? "접기" : "계획과 자세한 진행 보기"}
             onClick={() => onOpenChange(!open)}
-            className="w-full min-h-24px max-md:min-h-32px pointer-coarse:min-h-32px px-1.5 flex items-center gap-3 rounded-md text-left text-dim hover:bg-panel2/60 cursor-pointer"
+            className="touch-hit w-full min-h-24px touch:min-h-32px px-1.5 flex items-center gap-3 rounded-md text-left text-dim hover:bg-panel2/60 cursor-pointer"
           >
             <span className="flex-1 min-w-0">
               <Words summary={summary} />
@@ -290,7 +290,7 @@ function AgentRow({ agent, provider }: { agent: ProgressAgent; provider: string 
       data-progress-agent={agent.id}
       title="대화 열기"
       onClick={() => useUI.getState().openSession(key)}
-      className="w-full flex items-start gap-2 px-1.5 py-1 rounded-md text-left cursor-pointer hover:bg-panel2/60 -outline-offset-2"
+      className="w-full touch:min-h-[44px] flex items-start gap-2 px-1.5 py-1 rounded-md text-left cursor-pointer hover:bg-panel2/60 -outline-offset-2"
     >
       {line}
     </button>

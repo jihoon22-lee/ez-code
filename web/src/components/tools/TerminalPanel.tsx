@@ -1201,14 +1201,14 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
   return (
     <div ref={rootRef} className="@container/term flex flex-col h-full min-h-0 bg-term">
       {/* Persistent Terminal Tab Strip */}
-      <div className="h-36px pointer-coarse:h-[44px] px-2 bg-panel border-b border-border flex items-center justify-between gap-2 shrink-0">
+      <div className="h-36px touch:h-[44px] px-2 bg-panel border-b border-border flex items-center justify-between gap-2 shrink-0">
         {/* Only the tabs scroll: "새 터미널" stays pinned at the end of the strip. */}
-        <div className="flex items-center gap-1 min-w-0 flex-1">
+        <div className="flex h-full items-center gap-1 min-w-0 flex-1">
         <div
           ref={stripRef}
           data-fade-start={edges.start ? "true" : undefined}
           data-fade-end={edges.end ? "true" : undefined}
-          className="ez-tab-scroller flex items-center gap-1 overflow-x-auto min-w-0"
+          className="ez-tab-scroller flex h-full items-center gap-1 overflow-x-auto overflow-y-hidden min-w-0"
         >
           {terminals.map((t, idx) => {
             const phase = terminalPhase(t);
@@ -1225,7 +1225,7 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
                   if (e.button === 1) requestClose(t.id);
                 }}
                 className={cn(
-                  "inline-flex items-center gap-1.5 h-24px pointer-coarse:h-36px pl-2 pr-1 rounded border text-12 shrink-0",
+                  "inline-flex items-center gap-1.5 touch:gap-[12px] h-24px touch:h-36px pl-2 pr-1 rounded border text-12 shrink-0",
                   activeId === t.id
                     ? "bg-panel2 border-accent/45 text-text font-medium"
                     : "bg-transparent border-transparent text-dim hover:bg-panel2/60",
@@ -1233,7 +1233,7 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
                 )}
               >
                 <span className={cn("h-1.5 w-1.5 rounded-full shrink-0", terminalDotClass(t))} title={terminalStatusLabel(t)} />
-                <button type="button" onClick={() => setActiveId(t.id)} className="cursor-pointer tabular-nums">
+                <button type="button" onClick={() => setActiveId(t.id)} className="touch-hit h-full cursor-pointer tabular-nums">
                   터미널 {idx + 1}
                   {t.cwd && <span className="ml-1.5 font-mono text-12 text-faint font-normal max-w-[96px] truncate inline-block align-bottom">{t.cwd.split("/").pop()}</span>}
                   {phase === "closing" && <span className="ml-1 text-faint font-normal">닫는 중</span>}
@@ -1242,7 +1242,7 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
                   type="button"
                   aria-label={`터미널 ${idx + 1} 닫기`}
                   onClick={() => requestClose(t.id)}
-                  className="size-[18px] pointer-coarse:size-32px inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0"
+                  className="touch-hit size-[18px] touch:size-32px inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0"
                 >
                   <X size={11} />
                 </button>
@@ -1251,7 +1251,7 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
                     items={terminalMenu(t)}
                     header={terminalHeader(t, idx)}
                     trigger={
-                      <button type="button" aria-label={`터미널 ${idx + 1} 메뉴`} className="size-32px inline-flex items-center justify-center rounded text-faint hover:text-text cursor-pointer">
+                      <button type="button" aria-label={`터미널 ${idx + 1} 메뉴`} className="touch-hit size-32px inline-flex items-center justify-center rounded text-faint hover:text-text cursor-pointer">
                         <MoreHorizontal size={12} />
                       </button>
                     }
@@ -1277,7 +1277,7 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
               title={`최근 터미널 출력 최대 ${TERMINAL_QUOTE_LINES}줄을 대화 입력창에 인용`}
             >
               <MessageSquareQuote size={12} />
-              <span className="hidden @md/term:inline">출력 인용</span>
+              <span className="hidden @2xl/term:inline">출력 인용</span>
             </Button>
           )}
           <Button
@@ -1289,7 +1289,7 @@ function WorkspaceTerminals({ workspaceId, dockedBottom, quoteSessionKey }: Term
             title={`${dockTerm(Boolean(dockedBottom))} (${shortcutLabel("`")})`}
           >
             {dockedBottom ? <PanelRight size={13} /> : <PanelBottom size={13} />}
-            <span className="hidden @md/term:inline">{dockTerm(Boolean(dockedBottom))}</span>
+            <span className="hidden @2xl/term:inline">{dockTerm(Boolean(dockedBottom))}</span>
           </Button>
         </div>
       </div>

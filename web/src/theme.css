@@ -182,7 +182,8 @@
   --chart-axis: rgba(255, 255, 255, 0.65);
 }
 
-:root[data-theme="high-contrast"] :focus-visible {
+/* A title that takes the focus when a screen opens is nothing to press. */
+:root[data-theme="high-contrast"] :focus-visible:not(h1) {
   outline: 2px solid #ffffff !important;
   outline-offset: 2px !important;
 }
@@ -193,6 +194,13 @@
 :root[data-theme="high-contrast"] .ez-tile {
   outline: 1px solid var(--border2);
   outline-offset: -1px;
+}
+
+/* For a finger: on a touch screen, and wherever the window is no wider than a phone's. */
+@custom-variant touch {
+  @media (pointer: coarse), (max-width: 767.98px) {
+    @slot;
+  }
 }
 
 @theme inline {
@@ -355,6 +363,9 @@
     overflow: hidden;
     background: var(--color-bg);
     color: var(--color-text);
+    /* A Korean word is not cut at the end of a line; what is longer than the line still is. */
+    word-break: keep-all;
+    overflow-wrap: break-word;
   }
   code, pre, kbd {
     font-family: var(--font-mono);
@@ -425,7 +436,6 @@
 /* Conversation Markdown typography & GFM table polish */
 .prose-ez {
   line-height: 1.68;
-  word-break: break-word;
   overflow-wrap: anywhere;
   color: var(--color-text);
 }
@@ -509,6 +519,11 @@
   padding: 0.45rem 0.7rem;
   text-align: left;
   vertical-align: top;
+  /* A column is at least as wide as its longest word, and the table scrolls. */
+  overflow-wrap: break-word;
+}
+.prose-ez td :is(code, a) {
+  overflow-wrap: anywhere;
 }
 .prose-ez th {
   background: var(--color-panel2);
@@ -572,7 +587,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
+  height: 24px;
+  padding: 0 8px;
   border-radius: 5px;
   border: 1px solid var(--color-border);
   background: var(--color-panel);
@@ -580,6 +596,15 @@
   font-size: 12px;
   cursor: pointer;
   transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+@media (pointer: coarse), (max-width: 767.98px) {
+  .prose-ez .ez-code-actions {
+    gap: 12px;
+  }
+  .prose-ez .ez-code-copy,
+  .prose-ez .ez-code-run {
+    height: 32px;
+  }
 }
 .prose-ez .ez-code-copy:hover,
 .prose-ez .ez-code-run:hover {
@@ -596,14 +621,6 @@
   overflow-x: auto;
   font-size: 12px;
   line-height: 1.55;
-}
-
-/* Mobile coarse-pointer touch targets */
-@media (pointer: coarse) {
-  .touch-target {
-    min-height: 44px;
-    min-width: 44px;
-  }
 }
 
 /*

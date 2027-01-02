@@ -28,7 +28,7 @@ export function TaskLinks({ task, editor, project }: { task: Task; editor: TaskE
       title="연결"
       extra={
         !adding && (
-          <Button size="24" variant="ghost" className="touch-hit" onClick={() => setAdding(true)}>
+          <Button size="24" variant="ghost" onClick={() => setAdding(true)}>
             <Plus size={12} aria-hidden /> 연결 추가
           </Button>
         )
@@ -51,7 +51,7 @@ export function TaskLinks({ task, editor, project }: { task: Task; editor: TaskE
 function LinkRow({ link, project, onRemove }: { link: ShownLink; project: string; onRemove: () => void }) {
   const Icon = ICON[link.kind];
   const { name, open } = useLinkTarget(link, project);
-  const look = "flex-1 min-w-0 flex items-center gap-2 rounded-md px-2 py-1.5 pointer-coarse:min-h-[44px] text-left";
+  const look = "flex-1 min-w-0 flex items-center gap-2 rounded-md px-2 py-1.5 touch:min-h-[44px] text-left";
   const inner: ReactNode = (
     <>
       <Icon size={14} className="shrink-0 text-faint" aria-hidden />
@@ -62,7 +62,7 @@ function LinkRow({ link, project, onRemove }: { link: ShownLink; project: string
     </>
   );
   return (
-    <li className="flex items-center text-13">
+    <li className="flex items-center text-13 touch:gap-[10px]">
       {typeof open === "function" ? (
         <button type="button" onClick={open} className={`${look} hover:bg-panel2 cursor-pointer`}>
           {inner}

@@ -49,7 +49,7 @@ function Assigned({ link }: { link: TaskLink }) {
         {known ? <SessionLine sessionKey={link.target} /> : <p className="text-dim">{missing}</p>}
       </div>
       {known && (
-        <div className="flex shrink-0 flex-col gap-1.5 @md/task:flex-row">
+        <div className="flex shrink-0 flex-col gap-1.5 touch:gap-[12px] @md/task:flex-row">
           <Button title="다른 세션이 이어서 할 수 있게 인계 노트를 만듭니다" onClick={() => useUI.getState().setWorkDialog({ kind: "handoff", session: link.target })}>
             <NotebookPen size={13} aria-hidden /> 인계
           </Button>
@@ -82,7 +82,7 @@ function Other({ link }: { link: TaskLink }) {
     <button
       type="button"
       onClick={() => useUI.getState().openSession(link.target)}
-      className="w-full flex items-center gap-2 rounded-md px-2 py-1.5 pointer-coarse:min-h-[44px] text-left text-13 text-text hover:bg-panel2 cursor-pointer"
+      className="w-full flex items-center gap-2 rounded-md px-2 py-1.5 touch:min-h-[44px] text-left text-13 text-text hover:bg-panel2 cursor-pointer"
     >
       <StateDot sessionKey={link.target} />
       <span className="truncate" title={title}>

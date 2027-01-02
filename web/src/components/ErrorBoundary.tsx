@@ -71,7 +71,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <button
               type="button"
               onClick={() => this.setState({ error: null })}
-              className="h-32px px-3 rounded-md text-13 font-medium bg-panel2 text-text border border-border hover:bg-panel3 cursor-pointer"
+              className="touch-hit h-32px px-3 rounded-md text-13 font-medium bg-panel2 text-text border border-border hover:bg-panel3 cursor-pointer"
             >
               다시 시도
             </button>
@@ -80,7 +80,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <button
               type="button"
               onClick={this.props.onClose}
-              className="h-32px px-3 rounded-md text-13 font-medium bg-panel2 text-text border border-border hover:bg-panel3 cursor-pointer"
+              className="touch-hit h-32px px-3 rounded-md text-13 font-medium bg-panel2 text-text border border-border hover:bg-panel3 cursor-pointer"
             >
               닫기
             </button>
@@ -88,7 +88,7 @@ export class ErrorBoundary extends Component<Props, State> {
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="inline-flex items-center gap-1.5 h-32px px-3 rounded-md text-13 font-medium bg-accent text-accent-fg hover:opacity-90 cursor-pointer"
+            className="touch-hit inline-flex items-center gap-1.5 h-32px px-3 rounded-md text-13 font-medium bg-accent text-accent-fg hover:opacity-90 cursor-pointer"
           >
             <RotateCw size={13} />
             새로고침

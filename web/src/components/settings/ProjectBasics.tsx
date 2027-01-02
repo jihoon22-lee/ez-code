@@ -154,9 +154,9 @@ function Conflict({ conflicts, kept, mine, onAnswer }: {
         ))}
       </dl>
       {conflicts.includes("defaultProvider") && <p className="text-dim">모델과 모드도 선택한 Provider를 따릅니다.</p>}
-      <div className="flex flex-wrap gap-x-2 gap-y-3">
-        <Button className="touch-hit" onClick={() => onAnswer(true)}>내 수정값으로 계속</Button>
-        <Button className="touch-hit" onClick={() => onAnswer(false)}>저장된 값 사용</Button>
+      <div className="flex flex-wrap gap-2 touch:gap-y-[12px]">
+        <Button onClick={() => onAnswer(true)}>내 수정값으로 계속</Button>
+        <Button onClick={() => onAnswer(false)}>저장된 값 사용</Button>
       </div>
     </section>
   );

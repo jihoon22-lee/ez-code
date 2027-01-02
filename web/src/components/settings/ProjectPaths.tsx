@@ -65,7 +65,7 @@ function Registered({ project }: { project: Project }) {
     <Group
       title="등록한 경로"
       action={
-        <Button size="24" className="touch-hit" onClick={() => useUI.getState().setFlowDialog({ kind: "worktrees", project: project.id })}>
+        <Button size="24" onClick={() => useUI.getState().setFlowDialog({ kind: "worktrees", project: project.id })}>
           Worktree 목록
         </Button>
       }
@@ -76,7 +76,6 @@ function Registered({ project }: { project: Project }) {
             {project.workspaces.length > 1 && (
               <Button
                 size="24"
-                className="touch-hit"
                 aria-label={`${workspaceLabel(ws)} 연결 해제`}
                 disabled={asking !== ""}
                 onClick={() => void requestDetach(ws.id, workspaceLabel(ws))}
@@ -160,7 +159,7 @@ function AddPath({ project }: { project: Project }) {
           className="min-w-0 flex-1 font-mono"
         />
         {!separate && (
-          <Button type="submit" className="touch-hit" disabled={busy || !path} data-project-wide={wide ? "confirm" : undefined}>
+          <Button type="submit" disabled={busy || !path} data-project-wide={wide ? "confirm" : undefined}>
             {wide ? WIDE_CONFIRM_ADD_LABEL : "추가"}
           </Button>
         )}
@@ -168,14 +167,14 @@ function AddPath({ project }: { project: Project }) {
       {wide && !separate && <div className="px-3.5 py-3"><WideNotice sentence={wide} /></div>}
       {separate && (
         <div className="space-y-3 px-3.5 py-3">
-          <p className="text-13 text-text break-keep [overflow-wrap:anywhere]">
+          <p className="text-13 text-text [overflow-wrap:anywhere]">
             {path}는 {project.name}과 같은 Git 저장소의 Worktree가 아닙니다. 별도 프로젝트로 등록할 수 있습니다. 이미 등록한 저장소라면 해당 프로젝트에 추가됩니다.
           </p>
           {wide && <WideNotice sentence={wide} />}
           <TrustAnswerField checked={trust} onChange={setTrust} disabled={busy} />
-          <div className="flex flex-wrap gap-x-2 gap-y-3">
-            <Button className="touch-hit" disabled={busy} onClick={() => void add()} data-project-wide={wide ? "confirm" : undefined}>별도 프로젝트로 등록</Button>
-            <Button variant="ghost" className="touch-hit" disabled={busy} onClick={() => start(directory)}>취소</Button>
+          <div className="flex flex-wrap gap-2 touch:gap-y-[12px]">
+            <Button disabled={busy} onClick={() => void add()} data-project-wide={wide ? "confirm" : undefined}>별도 프로젝트로 등록</Button>
+            <Button variant="ghost" disabled={busy} onClick={() => start(directory)}>취소</Button>
           </div>
         </div>
       )}

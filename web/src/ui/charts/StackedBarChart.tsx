@@ -323,7 +323,7 @@ export function ChartLegend({
   format?: (v: number) => string;
 }) {
   return (
-    <ul className="flex flex-wrap items-center gap-x-1 gap-y-1" aria-label="범례 (눌러서 계열 숨기기·보이기)">
+    <ul className="flex flex-wrap items-center gap-x-1 gap-y-1 touch:gap-y-[12px]" aria-label="범례 (눌러서 계열 숨기기·보이기)">
       {series.map((s) => {
         const off = hidden.has(s.key);
         return (
@@ -333,7 +333,7 @@ export function ChartLegend({
               aria-pressed={!off}
               onClick={() => onToggle(s.key)}
               title={off ? `${s.label} 보이기` : `${s.label} 숨기기`}
-              className={`inline-flex h-24px max-md:h-32px pointer-coarse:h-32px max-w-[240px] items-center gap-1.5 rounded-md px-2 text-12 transition-colors cursor-pointer hover:bg-panel2 ${off ? "text-faint" : "text-dim hover:text-text"}`}
+              className={`touch-hit inline-flex h-24px touch:h-32px max-w-[240px] items-center gap-1.5 rounded-md px-2 text-12 transition-colors cursor-pointer hover:bg-panel2 ${off ? "text-faint" : "text-dim hover:text-text"}`}
             >
               <span
                 aria-hidden

@@ -15,7 +15,6 @@ import {
   type TelemetryStatus,
 } from "../../lib/diagnostics";
 import type { TelemetrySettingsSnapshot } from "../../lib/diagnostics-loader";
-import { cn } from "../../lib/utils";
 import { toast } from "../../store/toast-store";
 import { Badge, Button, IconButton, Input, Switch } from "../../ui/primitives";
 import { Field, Section, Until, When } from "../diagnostics/parts";
@@ -55,12 +54,12 @@ export function UsageExport() {
     <Section
       title="사용량 내보내기"
       label="사용량 내보내기 (실험)"
-      badge={<Badge className="text-violet border-violet/35 bg-violet/10">실험</Badge>}
+      badge={<Badge>실험</Badge>}
       sub="위에서 고른 기간, 프로젝트, 세션과 관계없이 모든 사용량에 적용됩니다."
       actions={
         <div className="flex items-center gap-3 text-12 text-dim">
           {!open && settings && <span>{settings.enabled ? "켜짐" : "꺼짐"}</span>}
-          <Button size="24" className="touch-hit" aria-expanded={open} onClick={unfold}>
+          <Button size="24" aria-expanded={open} onClick={unfold}>
             내보내기 설정
           </Button>
         </div>
@@ -105,7 +104,7 @@ function ExportStatus({ status, asked, now }: { status: TelemetryStatus | undefi
         <Field label="상태">
           {status.enabled ? (
             <span className="inline-flex flex-wrap items-center justify-end gap-x-1.5">
-              <Badge className="text-success bg-success/12 border-success/35">켜짐</Badge>
+              <Badge tone="ok">켜짐</Badge>
               {(status.since ?? 0) > 0 && (
                 <span className="text-12 text-faint">
                   <When at={status.since ?? 0} now={now} /> 켬
@@ -156,8 +155,8 @@ function ExportForm({ settings, loading, error, onSaved }: TelemetrySettingsSnap
     return (
       <div className="min-w-0 text-13">
         {error ? (
-          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-danger/30 bg-danger/10 px-2.5 py-2 text-danger">
-            <span className="min-w-0 break-words">내보내기 설정을 읽지 못했습니다. {error}</span>
+          <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-danger">
+            <span className="min-w-0 [overflow-wrap:anywhere]">내보내기 설정을 읽지 못했습니다. {error}</span>
             <Button size="24" variant="secondary" onClick={() => void telemetrySettingsLoader.load()} disabled={loading}>
               다시 시도
             </Button>
@@ -260,7 +259,7 @@ function ExportFormFields({ stored, onSaved }: { stored: TelemetrySettings; onSa
                     autoComplete="off"
                     spellCheck={false}
                     disabled={saving}
-                    className={cn("font-mono", row.stored && "bg-panel2 text-dim")}
+                    className="font-mono read-only:bg-panel2 read-only:text-dim"
                   />
                   <Input
                     type="password"
@@ -272,7 +271,7 @@ function ExportFormFields({ stored, onSaved }: { stored: TelemetrySettings; onSa
                     spellCheck={false}
                     disabled={saving}
                     aria-invalid={again || undefined}
-                    className={cn("font-mono", again && "border-warning")}
+                    className="font-mono aria-invalid:border-warning"
                   />
                   <IconButton
                     aria-label={`${n}번째 헤더 삭제`}
@@ -303,17 +302,17 @@ function ExportFormFields({ stored, onSaved }: { stored: TelemetrySettings; onSa
       </div>
 
       {reenter.length > 0 && (
-        <p role="status" className="rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-12 text-warning break-words">
+        <p role="status" className="text-12 text-warning [overflow-wrap:anywhere]">
           보낼 주소가 바뀌어 저장된 헤더 값을 다시 입력해야 합니다: {reenter.join(", ")}
         </p>
       )}
       {error && (
-        <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 px-2.5 py-2 text-12 text-danger break-words">
+        <p role="alert" className="text-12 text-danger [overflow-wrap:anywhere]">
           {error}
         </p>
       )}
 
-      <div className="flex flex-wrap items-center justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2 touch:gap-y-[12px]">
         {changed && <span className="mr-auto text-12 text-faint">저장하지 않은 변경이 있습니다.</span>}
         {draft && (
           <Button variant="ghost" onClick={cancel} disabled={saving}>

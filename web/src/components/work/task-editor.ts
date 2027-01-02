@@ -221,9 +221,10 @@ export function createTaskEditor(project: string, id: string) {
     /** Somebody shows the outcomes, until what this returns is called; then a failure is told in a toast. */
     attach() {
       closed = false;
+      const end = reader.start();
       return () => {
         closed = true;
-        reader.stop();
+        end();
       };
     },
   };

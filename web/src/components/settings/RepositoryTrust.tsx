@@ -26,7 +26,7 @@ export function RepositoryTrust({ project }: { project: Project }) {
     <Group title="저장소에 든 것" data-project-trust="trusted">
       {trusted.map((k) => (
         <Row key={k} title={PARTS[k].title} detail={PARTS[k].detail}>
-          <Button size="24" className="touch-hit ml-auto" aria-label={`${PARTS[k].title} 신뢰 철회`} onClick={() => { setKind(k); setOpen(true); }}>
+          <Button size="24" className="ml-auto" aria-label={`${PARTS[k].title} 신뢰 철회`} onClick={() => { setKind(k); setOpen(true); }}>
             신뢰 철회…
           </Button>
         </Row>
@@ -74,7 +74,7 @@ function Withdrawal({ project, kind, onClose }: { project: Project; kind: TrustQ
       // The button that asked is gone with the trust. What comes instead stands at the top of the part.
       returnFocus={(was) => was ?? document.querySelector<HTMLElement>("[data-settings] h1")}
     >
-      <div data-project-trust="withdraw" className="space-y-3 text-13 leading-relaxed text-text break-keep [overflow-wrap:anywhere]">
+      <div data-project-trust="withdraw" className="space-y-3 text-13 leading-relaxed text-text [overflow-wrap:anywhere]">
         <p>이 설정을 읽는 Provider는 이 프로젝트와 그 아래 경로에서 다시 신뢰하기 전까지 세션을 실행할 수 없습니다.</p>
         <p>프로젝트 등록, 대화, 작업과 다른 프로젝트를 쓰도록 한 허락은 남습니다. 실행 중인 것은 멈추지 않습니다.</p>
         {external.length > 0 && (
@@ -82,8 +82,8 @@ function Withdrawal({ project, kind, onClose }: { project: Project; kind: TrustQ
         )}
         <FormError>{failure}</FormError>
         <DialogActions>
-          <Button variant="ghost" className="touch-hit" disabled={busy} onClick={onClose}>취소</Button>
-          <Button variant="danger" className="touch-hit" disabled={busy} onClick={() => void withdraw()}>{busy ? "사용 상태 확인 중…" : "신뢰 철회"}</Button>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>취소</Button>
+          <Button variant="danger" disabled={busy} onClick={() => void withdraw()}>{busy ? "사용 상태 확인 중…" : "신뢰 철회"}</Button>
         </DialogActions>
       </div>
     </Modal>

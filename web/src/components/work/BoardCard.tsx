@@ -60,7 +60,7 @@ export const BoardCard = memo(
           <TaskMenuButton task={task} />
         </span>
         {task.status === "proposed" && (
-          <div className="flex gap-1 px-2 pb-2">
+          <div className="flex gap-1 px-2 pb-2 touch:pt-[6px]">
             <ProposalAnswer task={task} />
           </div>
         )}

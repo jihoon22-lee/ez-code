@@ -13,20 +13,23 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
-import { distributionNotice, noticeToneClass } from "../../lib/provider-distribution";
-import { lifecycleToast } from "../../lib/provider-lifecycle";
+import type { ImpactItem } from "../../lib/extensions";
+import { distributionNotice } from "../../lib/provider-distribution";
+import { lifecycleToast, lifecycleTone } from "../../lib/provider-lifecycle";
 import { protocolOf } from "../../lib/provider-protocols";
 import { autoRestartNotice, autoRestartWaiting } from "../../lib/provider-restart";
 import type { Provider } from "../../lib/types";
-import { cn, formatRelativeTime } from "../../lib/utils";
+import { formatRelativeTime } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { goBack } from "../../store/navigation";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
-import { Modal } from "../../ui/dialog";
+import { DialogActions, Modal } from "../../ui/dialog";
 import { pointOut } from "../../ui/point-out";
-import { Badge, Button, Switch } from "../../ui/primitives";
+import { Badge, Button, IconButton, Switch } from "../../ui/primitives";
+import { LINK } from "../../ui/link";
+import { AffectedSessions } from "../AffectedSessions";
 import { ProjectScopeLine, SavedGrantRows } from "../ProjectBoundary";
 import { ProviderConfigEditor, readProviderConfig, type ConfigSelection } from "./ProviderConfigEditor";
 import { ProviderForm, TODO_TOOL } from "./ProviderForm";
@@ -84,7 +87,7 @@ export function ProviderManagerView() {
     action: "restart" | "stop";
     token: string;
     message: string;
-    affected: { project?: string; title?: string; key?: string; reason?: string }[];
+    affected: Partial<ImpactItem>[];
   } | null>(null);
 
   async function lifecycleAction(p: Provider, action: "start" | "restart" | "stop", confirmation?: string) {
@@ -101,7 +104,7 @@ export function ProviderManagerView() {
         const payload = err.payload as {
           confirmation: string;
           message?: string;
-          affected?: { project?: string; title?: string; key?: string; reason?: string }[];
+          affected?: Partial<ImpactItem>[];
         };
         if (action !== "start") {
           setImpactConfirm({
@@ -177,23 +180,23 @@ export function ProviderManagerView() {
   }
 
   return (
-    <div className="h-full overflow-y-auto px-5 py-6">
-      <div className="max-w-4xl mx-auto space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <Button variant="ghost" onClick={goBack}>
-              <ArrowLeft size={14} /> 돌아가기
-            </Button>
-            <div>
+    <div className="h-full overflow-y-auto px-5 py-6 max-md:py-4">
+      <div className="max-w-[864px] mx-auto space-y-5">
+        <div>
+          <Button variant="ghost" className="-ml-3" onClick={goBack}>
+            <ArrowLeft size={14} aria-hidden /> 돌아가기
+          </Button>
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <header className="min-w-0 space-y-0.5">
               <h1 className="text-20 font-bold text-text">Provider 관리</h1>
               <p className="text-12 text-dim">
                 설치한 코딩 에이전트 CLI를 등록하고 실행합니다. 프로필과 설정은 Provider마다 따로 관리합니다.
               </p>
-            </div>
+            </header>
+            <Button variant="primary" onClick={() => setForm({ open: true, target: null })}>
+              <Plus size={14} /> Provider 추가
+            </Button>
           </div>
-          <Button variant="primary" onClick={() => setForm({ open: true, target: null })}>
-            <Plus size={14} /> Provider 추가
-          </Button>
         </div>
 
         <div ref={cards} className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -205,14 +208,6 @@ export function ProviderManagerView() {
             const restartNotice = autoRestartNotice(p);
             const notice = distributionNotice(p);
             const busy = busyIds.has(p.id) || p.lifecycle === "starting" || (p.lifecycle === "restarting" && !waiting) || p.lifecycle === "stopping";
-            const lifecycleBadge =
-              p.lifecycle === "running"
-                ? "text-success bg-success/12 border-success/35"
-                : p.lifecycle === "failed"
-                  ? "text-danger bg-danger/12 border-danger/35"
-                  : p.lifecycle === "starting" || p.lifecycle === "restarting"
-                    ? "text-status-running bg-status-running/12 border-status-running/35"
-                    : "text-dim bg-panel2 border-border";
 
             return (
               <div key={p.id} data-provider={p.id} tabIndex={-1} className="rounded-xl bg-panel border border-border p-4 flex flex-col gap-3 data-found:ring-2 data-found:ring-accent">
@@ -225,12 +220,15 @@ export function ProviderManagerView() {
                     </div>
                     <div className="text-12 font-mono text-faint mt-0.5 truncate">{p.id}</div>
                   </div>
-                  <Badge className={lifecycleBadge}>
+                  <Badge tone={lifecycleTone(p.lifecycle)}>
                     {p.lifecycle === "running" ? "실행 중" : p.lifecycle === "failed" ? (p.signInRequired ? "로그인 필요" : "오류") : p.lifecycle === "stopped" ? "정지됨" : "전환 중…"}
                   </Badge>
                 </div>
 
-                <div className="text-12 text-dim space-y-1 bg-panel2/50 rounded-lg p-2.5 border border-border">
+                {restartNotice && <p className="text-12 text-status-running break-words">{restartNotice}</p>}
+                {p.error && <p className="text-12 text-danger break-words">{p.error}</p>}
+
+                <div className="text-12 text-dim space-y-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-faint">기본 모델</span>
                     <span className="font-mono text-text truncate">{p.defaultModel || p.models?.[0] || "없음"}</span>
@@ -256,7 +254,7 @@ export function ProviderManagerView() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-faint shrink-0">호환성</span>
                       <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-0">
-                        <Badge className={cn("text-12", noticeToneClass(notice.tone))} title={notice.detail}>
+                        <Badge tone={notice.tone} title={notice.detail}>
                           {notice.label}
                         </Badge>
                         {p.compatibility ? (
@@ -264,7 +262,7 @@ export function ProviderManagerView() {
                             type="button"
                             onClick={() => setCompatTarget(p)}
                             aria-label={`${p.name} 호환성 상세 보기`}
-                            className="inline-flex items-center gap-0.5 text-12 text-accent hover:underline cursor-pointer tabular-nums"
+                            className={LINK}
                           >
                             <span>{notice.summary || "상세 보기"}</span>
                             <ChevronRight size={12} />
@@ -284,7 +282,7 @@ export function ProviderManagerView() {
                 </div>
 
                 {p.protocol === "v2" && (
-                  <div className="rounded-lg border border-border px-2.5 py-2">
+                  <div className="border-t border-border pt-3">
                     <Switch
                       checked={p.todoTool || Boolean(p.capabilities.todoToolFixed)}
                       disabled={busy || p.capabilities.todoToolFixed}
@@ -298,19 +296,7 @@ export function ProviderManagerView() {
                 {/* A saved grant opens another Project: revoked from here. */}
                 {running && projectScopeView(p)?.state === "open" && <SavedGrantRows provider={p.id} />}
 
-                {restartNotice && (
-                  <div className="text-12 text-status-running bg-status-running/10 border border-status-running/30 rounded-md px-2.5 py-2 break-words">
-                    {restartNotice}
-                  </div>
-                )}
-
-                {p.error && (
-                  <div className="text-12 text-danger bg-danger/10 border border-danger/30 rounded-md px-2.5 py-2 break-words">
-                    {p.error}
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <div className="mt-auto flex flex-wrap items-center gap-1.5 touch:gap-y-[12px]">
                   {!running ? (
                     <>
                       <Button size="24" variant="primary" disabled={busy || p.protocol === "v1"} onClick={() => void lifecycleAction(p, "start")}>
@@ -344,9 +330,9 @@ export function ProviderManagerView() {
                     <Settings size={12} /> 편집
                   </Button>
                   {!running && (
-                    <Button size="24" variant="ghost" aria-label={`${p.name} 등록 삭제`} disabled={busy} className="ml-auto text-danger hover:text-danger" onClick={() => setDeleteTarget(p)}>
-                      <Trash2 size={12} />
-                    </Button>
+                    <IconButton size="bar" danger aria-label={`${p.name} 등록 삭제`} title="등록 삭제" disabled={busy} className="ml-auto" onClick={() => setDeleteTarget(p)}>
+                      <Trash2 size={13} />
+                    </IconButton>
                   )}
                 </div>
               </div>
@@ -408,18 +394,9 @@ export function ProviderManagerView() {
       >
         <div className="space-y-3">
           {impactConfirm && impactConfirm.affected.length > 0 && (
-            <div className="max-h-48 overflow-y-auto space-y-1.5 rounded-lg border border-warning/35 bg-warning/8 p-2.5">
-              {impactConfirm.affected.map((item, idx) => (
-                <div key={item.key || idx} className="flex items-center justify-between gap-2 text-12">
-                  <span className="truncate text-text font-medium">
-                    {item.project ? `${item.project} · ` : ""}{item.title || item.key || "실행 중인 명령"}
-                  </span>
-                  <Badge className="text-12 text-warning border-warning/35 shrink-0">{item.reason || "진행 중"}</Badge>
-                </div>
-              ))}
-            </div>
+            <AffectedSessions rows={impactConfirm.affected} />
           )}
-          <div className="flex justify-end gap-2 pt-1">
+          <DialogActions>
             <Button variant="ghost" onClick={() => setImpactConfirm(null)}>취소</Button>
             <Button
               variant="danger"
@@ -433,7 +410,7 @@ export function ProviderManagerView() {
             >
               확인하고 {impactConfirm?.action === "stop" ? "종료" : "재시작"}
             </Button>
-          </div>
+          </DialogActions>
         </div>
       </Modal>
     </div>

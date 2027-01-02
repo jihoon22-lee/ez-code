@@ -140,9 +140,9 @@ export function createMarkdownParser(highlightCode: (code: string, rawLang: stri
     const body = highlighted ?? `<pre><code>${escapeHtml(code)}</code></pre>`;
     const isShell = ["sh", "bash", "shell", "zsh", "shellscript", "console"].includes(lang.toLowerCase());
     const runBtn = isShell
-      ? `<button type="button" class="ez-code-run" data-run-code="1" title="터미널에서 실행">실행</button>`
+      ? `<button type="button" class="ez-code-run touch-hit" data-run-code="1" title="터미널에서 실행">실행</button>`
       : "";
-    return `<div class="ez-code-block" data-lang="${escapeHtml(lang)}"><div class="ez-code-header"><span>${escapeHtml(lang)}</span><span class="ez-code-actions" data-native-menu>${runBtn}<button type="button" class="ez-code-copy" data-copy-code="1">복사</button></span></div>${body}</div>`;
+    return `<div class="ez-code-block" data-lang="${escapeHtml(lang)}"><div class="ez-code-header"><span>${escapeHtml(lang)}</span><span class="ez-code-actions" data-native-menu>${runBtn}<button type="button" class="ez-code-copy touch-hit" data-copy-code="1">복사</button></span></div>${body}</div>`;
   };
 
   return md;

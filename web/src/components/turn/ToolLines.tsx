@@ -75,7 +75,7 @@ function Line({
         {...(onToggle && { type: "button" as const, "aria-expanded": open, onClick: onToggle })}
         title={title || undefined}
         className={cn(
-          "flex flex-1 items-center min-w-0 min-h-24px max-md:min-h-[44px] pointer-coarse:min-h-[44px] text-left",
+          "flex flex-1 items-center min-w-0 min-h-24px touch:min-h-[44px] text-left",
           onToggle && "cursor-pointer hover:text-text",
         )}
       >
@@ -134,7 +134,7 @@ function Words({ words, lines, beside }: { words: LineWords; lines?: LineCounts;
   );
 }
 
-const linkClass = "shrink-0 min-h-24px max-md:min-h-[44px] pointer-coarse:min-h-[44px] text-12 text-accent hover:underline cursor-pointer whitespace-nowrap";
+const linkClass = "shrink-0 min-h-24px touch:min-h-[44px] text-12 text-accent hover:underline cursor-pointer whitespace-nowrap";
 
 /** An input longer than this many letters does not fit its line, and is shown whole below it. */
 const LINE_FITS = 80;

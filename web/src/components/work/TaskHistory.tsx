@@ -27,7 +27,7 @@ export function TaskHistory({ task, editor, project }: { task: Task; editor: Tas
   return (
     <Section title="기록">
       {older > 0 && (
-        <Button size="24" variant="ghost" className="touch-hit" onClick={() => setCount(count + MORE)}>
+        <Button size="24" variant="ghost" onClick={() => setCount(count + MORE)}>
           이전 기록 보기 ({older})
         </Button>
       )}

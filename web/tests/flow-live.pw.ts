@@ -149,7 +149,7 @@ for (const [size, viewport] of [
 
     // A comment on a line sends the session back to work.
     await press("검토", row("변경"));
-    const review = dialog("변경 사항 리뷰");
+    const review = dialog("변경 검토");
     await expect(review.getByText("count <= 10").first()).toBeVisible();
     await press("3행에 코멘트", review);
     await review.getByLabel(/3행에 코멘트$/).and(review.locator("textarea")).fill("왜 열 개까지인가요? ez-journey fix second");

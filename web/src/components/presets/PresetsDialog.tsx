@@ -118,7 +118,7 @@ function PresetRow({ preset, onEdit, onRemove }: { preset: AgentPreset; onEdit: 
         <p className="break-words text-dim">{presetLine(preset, providers)}</p>
         {preset.instructions && <p className="line-clamp-2 break-words text-faint">{preset.instructions}</p>}
       </div>
-      <div className="flex shrink-0 items-center gap-1 max-md:gap-4 pointer-coarse:gap-4">
+      <div className="flex shrink-0 items-center gap-1 touch:gap-4">
         <IconButton aria-label={`${preset.name} 편집`} title="편집" onClick={onEdit}>
           <Pencil size={13} />
         </IconButton>

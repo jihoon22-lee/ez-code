@@ -7,4 +7,4 @@ export const BARE_SELECT =
   "h-32px pointer-coarse:h-36px min-w-0 max-w-full field-sizing-content truncate rounded-md bg-transparent px-2 text-13 text-dim hover:text-text hover:bg-panel2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed";
 
 /** One that is only as wide as its icon, and wide enough for a finger on a phone. */
-export const BARE_ICON = `${BARE_BUTTON} w-32px max-md:w-[44px] pointer-coarse:w-[44px] shrink-0 justify-center`;
+export const BARE_ICON = `${BARE_BUTTON} w-32px touch:w-[44px] shrink-0 justify-center`;

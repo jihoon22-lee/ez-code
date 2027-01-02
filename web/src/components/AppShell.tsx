@@ -406,7 +406,7 @@ export function AppShell() {
     <div className="flex flex-col h-dvh w-screen overflow-hidden bg-bg text-text">
       {/* Slim Paseo Top Header (40px). On a phone it is 44px: the 44px touch areas of its icon buttons fill it
           and do not reach into the tab row below. */}
-      <header className="h-10 max-md:h-[44px] pointer-coarse:h-[44px] px-2.5 border-b border-border bg-panel flex items-center justify-between gap-2 shrink-0">
+      <header className="h-10 touch:h-[44px] px-2.5 border-b border-border bg-panel flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
           {isDesktop && (
             <IconButton
@@ -427,7 +427,7 @@ export function AppShell() {
             onClick={openOverview}
             aria-label={t("nav.overview.aria")}
             title={t("nav.overview")}
-            className="inline-flex items-center gap-2 touch-hit px-1.5 h-24px max-md:h-32px pointer-coarse:h-32px rounded-md hover:bg-panel2 transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-2 touch-hit px-1.5 h-24px touch:h-32px rounded-md hover:bg-panel2 transition-colors cursor-pointer shrink-0"
           >
             <EzMark size={20} />
             <span className="font-mono font-bold text-14 tracking-tight text-text">ez-code</span>
@@ -450,7 +450,7 @@ export function AppShell() {
         <button
           type="button"
           onClick={() => setCommandPaletteOpen(true)}
-          className="hidden md:flex items-center gap-2 h-24px pointer-coarse:h-32px w-64 lg:w-80 px-2.5 rounded-md bg-bg border border-border hover:border-border2 text-12 text-faint cursor-pointer transition-colors"
+          className="touch-hit hidden md:flex items-center gap-2 h-24px pointer-coarse:h-32px w-64 lg:w-80 px-2.5 rounded-md bg-bg border border-border hover:border-border2 text-12 text-faint cursor-pointer transition-colors"
         >
           <Search size={12} />
           <span className="flex-1 text-left truncate">{t("nav.searchPlaceholder")}</span>
@@ -458,7 +458,7 @@ export function AppShell() {
         </button>
 
         {/* Right Controls: far enough apart on a phone that the 44px touch areas of the icon buttons do not overlap */}
-        <div className="flex items-center gap-1 max-md:gap-4 pointer-coarse:gap-4 shrink-0">
+        <div className="flex items-center gap-1 touch:gap-4 shrink-0">
           {!isDesktop && (
             <IconButton
               size="bar"
@@ -472,7 +472,7 @@ export function AppShell() {
           <Button
             size="24"
             variant="primary"
-            className="touch-hit max-md:h-32px max-sm:w-32px pointer-coarse:h-32px"
+            className="max-sm:w-32px"
             onClick={startHere}
             aria-label={t("nav.newSession")}
           >
@@ -685,7 +685,7 @@ export function AppShell() {
                   keepTabInside(e, e.currentTarget);
                 }
               }}
-              className={cn("fixed inset-0 z-40 bg-panel flex flex-col outline-none", !mobileToolsOpen && "hidden")}
+              className={cn("fixed inset-0 z-40 bg-panel flex-col outline-none", mobileToolsOpen ? "flex" : "hidden")}
             >
               <ErrorBoundary resetKey={focusedWorkspaceId} scope="도구" compact>
                 <Suspense fallback={<LazyFallback />}>

@@ -1,6 +1,7 @@
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 import { useToasts } from "../store/toast-store";
 import { cn } from "../lib/utils";
+import { IconButton } from "./primitives";
 
 export function ToastHost() {
   const items = useToasts((s) => s.items);
@@ -46,20 +47,15 @@ export function ToastHost() {
                   t.action?.run();
                   dismiss(t.id);
                 }}
-                className="mt-1.5 text-12 font-medium text-accent hover:underline cursor-pointer"
+                className="touch-hit mt-1.5 text-12 font-medium text-accent hover:underline cursor-pointer"
               >
                 {t.action.label}
               </button>
             )}
           </div>
-          <button
-            type="button"
-            aria-label="알림 닫기"
-            onClick={() => dismiss(t.id)}
-            className="touch-hit text-dim hover:text-text cursor-pointer p-0.5"
-          >
+          <IconButton size="24" aria-label="알림 닫기" onClick={() => dismiss(t.id)} className="-my-[3px] -mr-1">
             <X size={13} />
-          </button>
+          </IconButton>
         </div>
       ))}
     </div>

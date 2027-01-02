@@ -10,7 +10,6 @@ import {
   distributionNotice,
   formatFeatureSummary,
   formatSupportRange,
-  noticeToneClass,
   securityTrustSummary,
   type CompatibilityManifest,
   type CompatibilityProviderSpec,
@@ -20,7 +19,8 @@ import type { Provider, ProviderCompatibility, ProviderFeatureStatus } from "../
 import { cn } from "../../lib/utils";
 import { Modal } from "../../ui/dialog";
 import { ProviderPathChecks } from "../ProjectBoundary";
-import { Badge, Button } from "../../ui/primitives";
+import { Badge, Button, type BadgeTone } from "../../ui/primitives";
+import { segment, SEGMENTS } from "../../ui/segment";
 
 export type CompatibilitySubject = Pick<Provider, "id" | "name" | "protocol" | "version" | "lifecycle"> & {
   distribution?: Provider["distribution"];
@@ -44,18 +44,7 @@ export function resetCompatibilityManifestCache() {
   cachedManifest = null;
 }
 
-function featureStateClass(state: string): string {
-  switch (state) {
-    case "enabled":
-      return "text-success bg-success/12 border-success/35";
-    case "opt_in_required":
-      return "text-warning bg-warning/12 border-warning/35";
-    case "probe_failed":
-      return "text-danger bg-danger/12 border-danger/35";
-    default:
-      return "text-dim bg-panel2 border-border";
-  }
-}
+const FEATURE_TONE: Record<string, BadgeTone> = { enabled: "ok", opt_in_required: "warn", probe_failed: "danger" };
 
 function versionRelation(currentVersion: string | undefined, changeVersion: string): "current" | "included" | "upgrade" | null {
   const cmp = compareSemver(currentVersion, changeVersion);
@@ -70,17 +59,17 @@ function FeatureRow({ feature }: { feature: ProviderFeatureStatus }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <span className="text-13 font-medium text-text break-words">{feature.label}</span>
-          <Badge className="text-12">{compatCategoryLabel(feature.category)}</Badge>
+          <Badge>{compatCategoryLabel(feature.category)}</Badge>
           {feature.sinceVersion && (
-            <Badge className="text-12 font-mono">{feature.sinceVersion}+</Badge>
+            <Badge className="font-mono">{feature.sinceVersion}+</Badge>
           )}
           {feature.required && (
-            <Badge className="text-12 text-accent border-accent/30 bg-accent/8">필수</Badge>
+            <Badge>필수</Badge>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-          <Badge className="text-12">{compatSourceLabel(feature.source)}</Badge>
-          <Badge className={cn("text-12", featureStateClass(feature.state))}>
+          <Badge>{compatSourceLabel(feature.source)}</Badge>
+          <Badge tone={FEATURE_TONE[feature.state]}>
             {compatStateLabel(feature.state)}
           </Badge>
         </div>
@@ -170,12 +159,8 @@ function TimelinePanel({
               {spec.anchors.map((a) => (
                 <Badge
                   key={a.version}
-                  className={cn(
-                    "font-mono text-12",
-                    compareSemver(currentVersion, a.version) === 0
-                      ? "text-success border-success/40 bg-success/12"
-                      : undefined,
-                  )}
+                  tone={compareSemver(currentVersion, a.version) === 0 ? "ok" : "neutral"}
+                  className="font-mono"
                   title={a.note}
                 >
                   {a.version} · {anchorRoleLabel(a.role)}
@@ -211,17 +196,17 @@ function TimelinePanel({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                    <Badge className="font-mono text-12 font-semibold">{entry.version}</Badge>
+                    <Badge className="font-mono">{entry.version}</Badge>
                     <span className="text-13 font-medium text-text break-words">{entry.summary}</span>
                   </div>
                   {rel === "current" && (
-                    <Badge className="text-12 text-success border-success/35 bg-success/12">현재 버전</Badge>
+                    <Badge tone="ok">현재 버전</Badge>
                   )}
                   {rel === "included" && (
-                    <Badge className="text-12 text-dim">현재 버전에 포함</Badge>
+                    <Badge>현재 버전에 포함</Badge>
                   )}
                   {rel === "upgrade" && (
-                    <Badge className="text-12 text-accent border-accent/35 bg-accent/10">업그레이드 시 추가</Badge>
+                    <Badge>업그레이드 시 추가</Badge>
                   )}
                 </div>
 
@@ -321,7 +306,7 @@ export function ProviderCompatibilityModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 min-w-0">
                 {notice && (
-                  <Badge className={noticeToneClass(notice.tone)}>{notice.label}</Badge>
+                  <Badge tone={notice.tone}>{notice.label}</Badge>
                 )}
                 {summaryText && (
                   <span className="text-13 font-medium tabular-nums text-text">{summaryText}</span>
@@ -364,8 +349,8 @@ export function ProviderCompatibilityModal({
           )}
 
           {showSecurityTrust && trust && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-panel2/30 px-3 py-2.5">
-              <div className="flex items-start gap-2 min-w-0 flex-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 touch:gap-y-[12px] rounded-lg border border-border bg-panel2/30 px-3 py-2.5">
+              <div className="flex items-start gap-2 min-w-0 flex-1 basis-[260px]">
                 {compat?.securityTrusted ? (
                   <ShieldCheck size={15} className="text-success shrink-0 mt-0.5" />
                 ) : (
@@ -395,19 +380,14 @@ export function ProviderCompatibilityModal({
           <div
             role="tablist"
             aria-label="호환성 보기 전환"
-            className="flex items-center gap-1 rounded-lg border border-border bg-panel2/50 p-1"
+            className={cn(SEGMENTS, "w-full")}
           >
             <button
               type="button"
               role="tab"
               aria-selected={tab === "features"}
               onClick={() => setTab("features")}
-              className={cn(
-                "flex-1 inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-13 font-medium transition cursor-pointer",
-                tab === "features"
-                  ? "bg-panel text-text shadow-sm border border-border"
-                  : "text-dim hover:text-text border border-transparent",
-              )}
+              className={cn(segment(tab === "features"), "flex-1")}
             >
               <CheckCircle2 size={13} /> 현재 기능 상태
             </button>
@@ -416,12 +396,7 @@ export function ProviderCompatibilityModal({
               role="tab"
               aria-selected={tab === "timeline"}
               onClick={() => setTab("timeline")}
-              className={cn(
-                "flex-1 inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-13 font-medium transition cursor-pointer",
-                tab === "timeline"
-                  ? "bg-panel text-text shadow-sm border border-border"
-                  : "text-dim hover:text-text border border-transparent",
-              )}
+              className={cn(segment(tab === "timeline"), "flex-1")}
             >
               <Clock size={13} /> 버전별 변경 이력
             </button>

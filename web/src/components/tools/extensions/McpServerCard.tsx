@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ChevronDown, Globe, KeyRound, Loader2, Pencil, RefreshCw, TerminalSquare, Trash2, Wrench } from "lucide-react";
 import { api, ApiError } from "../../../lib/api";
-import { formatFetchedAt, mcpOriginLabel, mcpStatusMeta, toneClass, toneDot, type McpToolList as ToolListResult } from "../../../lib/extensions";
+import { formatFetchedAt, mcpOriginLabel, mcpStatusMeta, toneDot, type McpToolList as ToolListResult } from "../../../lib/extensions";
 import { providerPath } from "../../../lib/extensions-api";
 import type { ExtensionItem } from "../../../lib/types";
 import { cn } from "../../../lib/utils";
@@ -59,7 +59,7 @@ export function McpServerCard({
           aria-expanded={open}
           aria-controls={open ? detailId : undefined}
           onClick={() => setOpen((v) => !v)}
-          className="min-w-0 flex-1 text-left cursor-pointer"
+          className="min-w-0 flex-1 touch:min-h-[44px] text-left cursor-pointer"
         >
           <span className="flex items-center gap-1.5">
             <span className="truncate font-mono text-13 font-semibold text-text">{item.name}</span>
@@ -73,13 +73,13 @@ export function McpServerCard({
             <span>{mcpOriginLabel(item.origin)}</span>
           </span>
         </button>
-        <Badge className={cn("mt-0.5 text-12", toneClass[status.tone])}>{status.label}</Badge>
+        <Badge tone={status.tone} className="mt-0.5">{status.label}</Badge>
         {editable && (
-          <SwitchButton checked={enabled} aria-label={`${item.name} ${enabled ? "끄기" : "켜기"}`} disabled={toggling} onClick={() => onToggle(!enabled)} className="touch-hit mt-0.5" />
+          <SwitchButton checked={enabled} aria-label={`${item.name} ${enabled ? "끄기" : "켜기"}`} disabled={toggling} onClick={() => onToggle(!enabled)} className="mt-0.5" />
         )}
       </div>
       {item.error && (
-        <p className={cn("mx-3 mb-2.5 rounded-md border px-2.5 py-1.5 text-12 leading-snug break-words", item.status === "needs_auth" ? toneClass.warning : toneClass.danger, !open && "line-clamp-2")}>
+        <p className={cn("px-3 pb-2.5 text-12 leading-snug break-words", item.status === "needs_auth" ? "text-warning" : "text-danger", !open && "line-clamp-2")}>
           {item.error}
         </p>
       )}
@@ -148,7 +148,7 @@ export function McpServerCard({
               {!tools && !toolError && !loading && (
                 <p className="text-12 text-faint">{remote ? "서버에 접속해" : "서버를 잠시 실행해"} 제공하는 도구를 확인합니다.</p>
               )}
-              {toolError && <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-12 text-danger break-words">{toolError}</p>}
+              {toolError && <p role="alert" className="text-12 text-danger break-words">{toolError}</p>}
               {tools && <McpToolList tools={tools.tools} />}
               {tools?.truncated && <p className="text-12 text-faint">도구가 많아 일부만 표시합니다.</p>}
             </section>
@@ -156,7 +156,7 @@ export function McpServerCard({
 
           {editable && (
             <div className="flex justify-end gap-1.5 pt-0.5">
-              <Button size="24" variant="ghost" onClick={onRemove} className="hover:text-danger">
+              <Button size="24" variant="ghost-danger" onClick={onRemove}>
                 <Trash2 size={11} /> 삭제
               </Button>
               <Button size="24" variant="secondary" onClick={onEdit}>

@@ -104,7 +104,7 @@ function Kept({ directory }: { directory: string }) {
       <p className="text-text">Worktree를 정리했습니다. 폴더는 아래 경로에 그대로 있습니다.</p>
       <div className="flex items-start gap-2 rounded-md border border-border bg-bg py-1.5 pl-2.5 pr-1.5">
         <code className="min-w-0 flex-1 break-all py-0.5 text-12 text-text">{directory}</code>
-        <Button size="24" className="touch-hit" onClick={() => void copyText(directory, "경로를")}>
+        <Button size="24" onClick={() => void copyText(directory, "경로를")}>
           <Copy size={11} aria-hidden /> 복사
         </Button>
       </div>

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { WifiOff } from "lucide-react";
 import { cn } from "../lib/utils";
 import { reconnectEventStreamNow, useAppStore } from "../store/app-store";
+import { LINK } from "../ui/link";
 
 const LABEL = {
   idle: { text: "연결 안 됨", title: "Daemon 실시간 연결 없음" },
@@ -61,7 +62,7 @@ export function StreamBanner() {
         <button
           type="button"
           onClick={reconnectEventStreamNow}
-          className="underline underline-offset-2 hover:text-text cursor-pointer"
+          className={LINK}
         >
           지금 다시 연결
         </button>

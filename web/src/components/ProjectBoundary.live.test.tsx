@@ -249,6 +249,9 @@ it("separates an unpinned distribution from its active plugin and does not infer
   expect(writes()).toEqual([]);
 });
 
+/** One of what was picked so far; pressed, it is let go. */
+const chosen = (name: string) => Array.from(document.querySelectorAll<HTMLElement>('button[title="선택에서 빼기"]')).find((b) => b.textContent?.trim().endsWith(name))!;
+
 it("retains a multi-selection across search tabs and allows individual removals", async () => {
   vi.useFakeTimers();
   const pick = vi.fn();
@@ -261,7 +264,7 @@ it("retains a multi-selection across search tabs and allows individual removals"
   await click(text.pickerSessions);
   await click(Array.from(document.querySelectorAll("button")).find((e) => e.textContent?.includes(second.title))!);
   expect(document.body.textContent).toContain("선택한 2개 추가");
-  await click(Array.from(document.querySelectorAll("button")).find((e) => e.textContent?.endsWith("one.ts ×"))!);
+  await click(chosen("one.ts"));
   await click("선택한 1개 추가");
   expect(pick).toHaveBeenCalledTimes(1);
   expect(pick).toHaveBeenCalledWith(expect.objectContaining({ kind: "session", value: second.key }));
@@ -324,7 +327,7 @@ it("counts a slash command with mixed files and sessions, releasing a slot immed
   await click(text.pickerSessions);
   const result = () => Array.from(document.querySelectorAll("button")).find((e) => e.textContent?.includes(second.title))!;
   expect(result().disabled).toBe(true);
-  await click(Array.from(document.querySelectorAll("button")).find((e) => e.textContent?.endsWith("one.ts ×"))!);
+  await click(chosen("one.ts"));
   expect(result().disabled).toBe(false);
   await click(result());
   await click("선택한 1개 추가");

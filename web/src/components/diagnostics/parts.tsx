@@ -29,7 +29,7 @@ export function Section({
             {title}
             {badge}
           </h2>
-          {sub && <p className="mt-0.5 text-12 text-faint break-keep">{sub}</p>}
+          {sub && <p className="mt-0.5 text-12 text-faint">{sub}</p>}
         </div>
         {actions}
       </div>
@@ -67,27 +67,4 @@ export function Field({ label, title, children, className }: { label: string; ti
       <dd className="min-w-0 text-right text-text break-words">{children}</dd>
     </div>
   );
-}
-
-const LEVEL_TONE: Record<string, string> = {
-  error: "text-danger bg-danger/12 border-danger/35",
-  warn: "text-warning bg-warning/12 border-warning/35",
-};
-
-export function toneOfLevel(level: string): string {
-  return LEVEL_TONE[level] ?? "text-dim bg-panel2 border-border";
-}
-
-export function toneOfLifecycle(lifecycle?: string): string {
-  switch (lifecycle) {
-    case "running":
-      return "text-success bg-success/12 border-success/35";
-    case "failed":
-      return "text-danger bg-danger/12 border-danger/35";
-    case "starting":
-    case "restarting":
-      return "text-status-running bg-status-running/12 border-status-running/35";
-    default:
-      return "text-dim bg-panel2 border-border";
-  }
 }

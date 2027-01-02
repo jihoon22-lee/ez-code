@@ -5,11 +5,12 @@ import { latestRequests } from "../../lib/latest-request";
 import { GITHUB_HOSTS, githubHost, PUBLIC_GITHUB } from "../../lib/github-host";
 import { connections, useGitHubConnection } from "../../store/github-hosts";
 import { RegisterOrigin } from "../settings/ProjectGitHub";
-import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
 import { useWork } from "../../store/work";
-import { Badge, Button } from "../../ui/primitives";
+import { Badge, Button, IconButton } from "../../ui/primitives";
+import { segment, SEGMENTS } from "../../ui/segment";
+import { Tick } from "../../ui/form";
 import { Trouble } from "../work/detail-parts";
 import { taskWithItem, type GitHubItem, type GitHubKind } from "./github-item";
 import { GitHubItemView } from "./GitHubItemView";
@@ -124,35 +125,26 @@ function GitHubList({ workspaceId, projectId, mobile, repository, allowed }: Pro
       {!(mobile && selected) && (
         <div className="px-2.5 py-2 border-b border-border space-y-2 shrink-0">
           <div className="flex items-center justify-between gap-2">
-            <div className="inline-flex rounded-md border border-border bg-bg p-0.5 text-12">
+            <div className={SEGMENTS}>
               {KINDS.map(({ kind: k, name, icon: Icon }) => (
-                <button
-                  key={k}
-                  type="button"
-                  aria-pressed={kind === k}
-                  onClick={() => pick(k)}
-                  className={cn("touch-hit px-2.5 py-0.5 rounded inline-flex items-center gap-1 cursor-pointer", kind === k ? "bg-panel2 text-text font-medium" : "text-dim")}
-                >
+                <button key={k} type="button" aria-pressed={kind === k} onClick={() => pick(k)} className={segment(kind === k)}>
                   <Icon size={12} aria-hidden /> {name}
                 </button>
               ))}
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-2">
               {kind === "pulls" && (
-                <Button size="24" variant="ghost" className="touch-hit" onClick={() => useUI.getState().setFlowDialog({ kind: "pull", workspace: workspaceId })}>
+                <Button size="24" variant="ghost" onClick={() => useUI.getState().setFlowDialog({ kind: "pull", workspace: workspaceId })}>
                   <Plus size={12} aria-hidden /> PR 만들기
                 </Button>
               )}
-              <Button size="24" variant="ghost" className="touch-hit" aria-label="새로고침" title="새로고침" onClick={() => void refresh()} disabled={loading}>
+              <IconButton size="bar" aria-label="새로고침" title="새로고침" onClick={() => void refresh()} disabled={loading}>
                 <RefreshCw size={12} aria-hidden className={loading ? "animate-spin motion-reduce:animate-none" : ""} />
-              </Button>
+              </IconButton>
             </div>
           </div>
           {repository && <div className="font-mono break-all text-12 text-text">{githubHost(repository) === PUBLIC_GITHUB && PUBLIC_GITHUB + "/"}{repository}</div>}
-          <label className="flex items-center gap-1.5 text-12 text-dim cursor-pointer">
-            <input type="checkbox" checked={useLogin} onChange={(e) => { reset(); setChosen(e.target.checked); }} className="accent-accent" />
-            <span>이 목록에 GitHub CLI(gh) 로그인 사용</span>
-          </label>
+          <Tick checked={useLogin} onChange={(on) => { reset(); setChosen(on); }}>이 목록에 GitHub CLI(gh) 로그인 사용</Tick>
         </div>
       )}
 
@@ -192,7 +184,7 @@ function GitHubList({ workspaceId, projectId, mobile, repository, allowed }: Pro
             {nextPage && !error && (
               <div className="py-2 text-center">
                 {items.length === 0 && <p className="mb-2 text-12 text-dim">여기까지는 PR만 있습니다. 다음 페이지에서 이슈를 더 찾을 수 있습니다.</p>}
-                <Button disabled={loading} className="touch-hit" onClick={() => void load(nextPage)}>{loading ? "불러오는 중…" : "더 보기"}</Button>
+                <Button disabled={loading} onClick={() => void load(nextPage)}>{loading ? "불러오는 중…" : "더 보기"}</Button>
               </div>
             )}
           </div>

@@ -46,15 +46,6 @@ export const sentBy = (send: () => void) => ({
   },
 });
 
-export function Check({ checked, disabled, onChange, children }: { checked: boolean; disabled: boolean; onChange: (checked: boolean) => void; children: ReactNode }) {
-  return (
-    <label className="flex min-h-8 cursor-pointer items-center gap-2 text-13 text-text">
-      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} className="accent-accent" />
-      {children}
-    </label>
-  );
-}
-
 /** What to know before the step; it does not keep the user from it. */
 export function Warnings({ children }: { children: readonly ReactNode[] }) {
   if (!children.length) return null;

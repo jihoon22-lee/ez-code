@@ -623,7 +623,7 @@ func (s *State) gitHunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(in.Patch) == "" || !strings.Contains(in.Patch, "@@") {
-		http.Error(w, "유효한 Unified Diff Hunk 패치를 전달하세요.", http.StatusBadRequest)
+		http.Error(w, "적용할 블록의 패치를 보내세요.", http.StatusBadRequest)
 		return
 	}
 	_, workspace, release, ok := s.lockWorkspace(w, r, true)
@@ -695,7 +695,7 @@ func (s *State) gitHunk(w http.ResponseWriter, r *http.Request) {
 		apply = append(apply, "--reverse", "--whitespace=nowarn", "--", file.Name())
 	}
 	if _, err := g.git(ctx, 16<<10, apply...); err != nil {
-		http.Error(w, "Hunk 패치를 적용하지 못했습니다. 변경 사항을 새로고침 후 다시 시도하세요.", http.StatusConflict)
+		http.Error(w, "이 블록을 적용하지 못했습니다. 변경을 새로고침한 뒤 다시 시도하세요.", http.StatusConflict)
 		return
 	}
 	if in.Action == "discard" {

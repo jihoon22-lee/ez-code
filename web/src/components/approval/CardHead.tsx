@@ -47,7 +47,7 @@ export function CardHead({ item, inline, titleId, title, does, onOpenSession }: 
       <div className="min-w-0 flex-1 space-y-0.5">
         {!inline && <Place project={item.project} session={item.session} />}
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-          <div id={titleId} className="min-w-0 text-14 font-semibold text-text break-keep [overflow-wrap:anywhere]">{title}</div>
+          <div id={titleId} className="min-w-0 text-14 font-semibold text-text [overflow-wrap:anywhere]">{title}</div>
           <div className="min-w-0 text-12 text-dim tabular-nums [overflow-wrap:anywhere]">
             {does}
             {does && (!waits || item.since > 0) && " · "}
@@ -56,7 +56,7 @@ export function CardHead({ item, inline, titleId, title, does, onOpenSession }: 
         </div>
       </div>
       {!inline && onOpenSession && (
-        <Button size="24" variant="ghost" className="touch-hit" data-open-session={item.session} onClick={onOpenSession}>
+        <Button size="24" variant="ghost" data-open-session={item.session} onClick={onOpenSession}>
           {t("approval.openSession")}
         </Button>
       )}

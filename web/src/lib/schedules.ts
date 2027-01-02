@@ -259,7 +259,7 @@ export function statusLabel(status: string): string {
   return STATUS_LABELS[status] ?? (status ? status : "아직 실행하지 않음");
 }
 
-export function statusTone(status: string): "ok" | "warn" | "danger" | "none" {
+export function statusTone(status: string): "ok" | "warn" | "danger" | "neutral" {
   switch (status) {
     case "queued":
     case "ended":
@@ -270,7 +270,7 @@ export function statusTone(status: string): "ok" | "warn" | "danger" | "none" {
     case "failed":
       return "danger";
     default:
-      return "none";
+      return "neutral";
   }
 }
 

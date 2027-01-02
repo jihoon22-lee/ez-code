@@ -133,7 +133,7 @@ export function SnippetManagerModal() {
                     </div>
                     <p className="mt-0.5 truncate text-12 text-dim">{item.body}</p>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1 max-md:gap-4 max-md:pr-2 pointer-coarse:gap-4 pointer-coarse:pr-2">
+                  <div className="flex shrink-0 items-center gap-1 touch:gap-4 touch:pr-2">
                     <IconButton onClick={() => startEdit(item)} aria-label={`${item.shortcut} 편집`} title="편집">
                       <Pencil size={13} />
                     </IconButton>

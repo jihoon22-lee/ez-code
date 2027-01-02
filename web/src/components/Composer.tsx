@@ -70,7 +70,7 @@ import { sessionScope } from "../store/session-storage";
 import { restoreInactiveDraft } from "../store/ui/drafts";
 import { useUI } from "../store/ui-store";
 import { workspaceGit } from "../store/workspace-git";
-import { Button } from "../ui/primitives";
+import { Button, IconButton } from "../ui/primitives";
 import { AddMenu, NO_FILES_IN_REVIEW } from "./composer/AddMenu";
 import { BARE_BUTTON } from "./composer/bare-button";
 import { ModelMenu } from "./composer/ModelMenu";
@@ -367,8 +367,8 @@ export function Composer({
   }, [session.key, queueDeps]);
   const refreshQueue = queueRead.run;
   useEffect(() => {
-    void queueRead.run();
     const stops = [
+      queueRead.start(),
       streamBus.onQueue((key) => {
         if (key === session.key) void queueRead.run();
       }),
@@ -378,9 +378,9 @@ export function Composer({
         if (run.kind === "prepare" && run.workspace === session.workspace) void queueRead.run();
       }),
     ];
+    void queueRead.run();
     return () => {
       for (const stop of stops) stop();
-      queueRead.stop();
     };
   }, [queueRead, session.key, session.workspace]);
 
@@ -948,11 +948,11 @@ export function Composer({
         <div
           role="status"
           data-budget-notice={budgetNotice}
-          className={cn("mb-1.5 flex items-start gap-2 px-1 text-13", budgetNotice === "exceeded" ? "text-danger" : "text-warning")}
+          className={cn("mb-1.5 touch:mt-[10px] flex items-start gap-2 px-1 text-13", budgetNotice === "exceeded" ? "text-danger" : "text-warning")}
         >
           <div className="min-w-0 flex-1 space-y-0.5">
             {alerts.map((item) => (
-              <p key={item.scope}>
+              <p key={item.scope} className="[overflow-wrap:anywhere]">
                 {item.scope === "global" ? t("budget.global") : sessionProject?.name ?? item.scope} · {" "}
                 {item.autoPaused ? t("budget.autoPaused") : item.state === "exceeded"
                   ? t("budget.composerExceeded") : t("budget.composerWarning")}
@@ -961,17 +961,12 @@ export function Composer({
             ))}
           </div>
           <div className="-my-0.5 flex shrink-0 items-center gap-3">
-            <Button size="24" className="touch-hit" onClick={() => useUI.getState().openUsage({ projects: alerts.some((item) => item.scope !== "global") ? [session.project] : [], budget: true })}>
+            <Button size="24" onClick={() => useUI.getState().openUsage({ projects: alerts.some((item) => item.scope !== "global") ? [session.project] : [], budget: true })}>
               {t("budget.show")}
             </Button>
-            <button
-              type="button"
-              onClick={() => setDismissedBudget(budgetKey)}
-              aria-label="예산 안내 닫기"
-              className="touch-hit size-24px inline-flex items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer"
-            >
+            <IconButton size="24" onClick={() => setDismissedBudget(budgetKey)} aria-label="예산 안내 닫기">
               <X size={13} />
-            </button>
+            </IconButton>
           </div>
         </div>
       )}
@@ -1036,7 +1031,7 @@ export function Composer({
                 aria-selected={idx === acIndex}
                 onMouseDown={(e) => { e.preventDefault(); void applyAutocomplete(item); }}
                 className={cn(
-                  "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 pointer-coarse:py-2.5 rounded-md text-13 text-left cursor-pointer",
+                  "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 touch:min-h-[44px] rounded-md text-13 text-left cursor-pointer",
                   idx === acIndex ? "bg-accent/18 text-text" : "text-dim hover:bg-panel2",
                 )}
               >
@@ -1054,7 +1049,7 @@ export function Composer({
                   setAcQuery(null);
                   useUI.getState().setSnippetsOpen(true);
                 }}
-                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 pointer-coarse:py-2.5 mt-0.5 border-t border-border/70 text-13 text-text hover:bg-panel2 rounded-b-md text-left cursor-pointer"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 touch:min-h-[44px] mt-0.5 border-t border-border/70 text-13 text-text hover:bg-panel2 rounded-b-md text-left cursor-pointer"
               >
                 <span>프롬프트 스니펫 관리…</span>
                 <span className="text-12 text-faint">추가·편집</span>
@@ -1073,7 +1068,7 @@ export function Composer({
         )}
         {/* Attachment & Reference Chips */}
         {(attachments.length > 0 || references.length > 0) && (
-          <div className="flex max-h-[20dvh] flex-wrap items-center gap-1.5 overflow-y-auto px-3 pt-2.5">
+          <div className="flex max-h-[20dvh] flex-wrap items-center gap-1.5 touch:gap-y-[8px] overflow-y-auto px-3 pt-2.5 touch:pb-[6px]">
             {references.map((r) => (
               <span
                 key={`${r.kind}:${r.workspace ?? ""}:${r.value}`}
@@ -1176,7 +1171,7 @@ export function Composer({
         />
 
         {/* One line. Where the names would have no room left (a microphone on a phone, during a run), it breaks between the two groups. */}
-        <div className="flex flex-wrap items-center gap-x-0.5 gap-y-1 max-md:gap-y-3 pointer-coarse:gap-y-3 p-1.5">
+        <div className="flex flex-wrap items-center gap-x-0.5 gap-y-1 touch:gap-y-[12px] p-1.5">
           <input
             ref={fileInputRef}
             type="file"
@@ -1215,7 +1210,7 @@ export function Composer({
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-0.5">
             {busy && (
-              <button type="button" onClick={() => void interrupt()} className={cn(BARE_BUTTON, "shrink-0 justify-center px-2.5 max-md:min-w-[44px] pointer-coarse:min-w-[44px]")}>
+              <button type="button" onClick={() => void interrupt()} className={cn(BARE_BUTTON, "shrink-0 justify-center px-2.5 touch:min-w-[44px]")}>
                 중단
               </button>
             )}
@@ -1259,7 +1254,7 @@ function TakeOut({ label, onClick }: { label: string; onClick: () => void }) {
       type="button"
       aria-label={label}
       onClick={onClick}
-      className="size-24px max-md:size-36px pointer-coarse:size-36px inline-flex shrink-0 items-center justify-center rounded-md text-faint hover:text-text cursor-pointer"
+      className="touch-hit size-24px touch:size-36px inline-flex shrink-0 items-center justify-center rounded-md text-faint hover:text-text cursor-pointer"
     >
       <X size={12} />
     </button>

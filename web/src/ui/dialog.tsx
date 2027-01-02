@@ -73,7 +73,6 @@ export function Modal({
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="ez-modal-overlay fixed inset-0 z-50 bg-scrim" />
         <DialogPrimitive.Content
-          aria-describedby={description ? undefined : undefined}
           onInteractOutside={keepOpenForToast}
           onCloseAutoFocus={(e) => {
             if (keepsMovedFocus(document.activeElement, document.body, null)) return e.preventDefault();
@@ -118,10 +117,15 @@ export function Modal({
   );
 }
 
-/** The buttons at the end of a dialog's form. They stay in view where the form is longer than the screen. */
+/** What a short dialog says. It is read out with the title when the dialog opens, as a description in its head is. */
+export function DialogText({ children }: { children: ReactNode }) {
+  return <DialogPrimitive.Description className="text-13 text-dim leading-relaxed whitespace-pre-wrap">{children}</DialogPrimitive.Description>;
+}
+
+/** The buttons at the end of a dialog, the last thing in it. They stay in view where it is longer than the screen. */
 export function DialogActions({ children }: { children: ReactNode }) {
   return (
-    <div className="sticky -bottom-4 z-10 -mx-4 -mb-4 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-panel px-4 pt-3 pb-3.5">
+    <div className="sticky -bottom-3.5 z-10 -mx-4 -mb-3.5 flex flex-wrap items-center justify-end gap-2 touch:gap-y-[12px] border-t border-border bg-panel px-4 pt-3 pb-3.5">
       {children}
     </div>
   );

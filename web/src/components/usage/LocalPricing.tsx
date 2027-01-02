@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { ChevronRight, Trash2 } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { useRead } from "../../lib/use-read";
+import { cn } from "../../lib/utils";
 import { streamBus, useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { Badge, Button, Input } from "../../ui/primitives";
@@ -87,9 +88,10 @@ export function LocalPricing({ onChange }: { onChange: () => void }) {
   }
 
   return (
-    <div className="space-y-2 border-t border-border pt-2 text-12">
+    <div className="space-y-3 border-t border-border pt-3 text-12">
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="24" variant={open ? "secondary" : "ghost"} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Button size="24" variant="ghost" className="-ml-2" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <ChevronRight size={13} aria-hidden className={cn("transition-transform motion-reduce:transition-none", open && "rotate-90")} />
           로컬 단가표 ({items.length})
         </Button>
         {prices.data && <span className="text-faint">전체 프로젝트 · {new Date(prices.data.at).toLocaleString()} 확인</span>}
@@ -101,7 +103,7 @@ export function LocalPricing({ onChange }: { onChange: () => void }) {
         </div>
       )}
       {open && (
-        <div className="space-y-3 rounded-lg border border-border bg-panel2/60 p-3">
+        <div className="space-y-3">
           <p className="text-dim">100만 토큰당 USD입니다. 양수로 보고된 비용이 없는 경우 적용합니다. 빈칸은 계산에서 제외하며 무료 항목은 0을 입력하세요.</p>
           <form onSubmit={(e) => { e.preventDefault(); void change(); }} className="grid grid-cols-2 items-end gap-2 sm:grid-cols-4">
             <label className="col-span-2 space-y-1 text-dim sm:col-span-4">
@@ -122,7 +124,7 @@ export function LocalPricing({ onChange }: { onChange: () => void }) {
               <div role="alert" className="col-span-full space-y-1 text-warning">
                 <p>{draft.expectedUpdated ? "다른 창에서 이 단가를 변경하거나 삭제했습니다." : "이미 등록한 사용자 단가입니다."}</p>
                 {selected && <p>{RATES.map(([key, label]) => `${label} ${rate(selected, key) || "미지정"}`).join(" · ")}</p>}
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2 touch:gap-y-[12px]">
                   {selected && <Button type="button" size="24" onClick={() => { setDraft(edit(selected)); setFailure(""); }}>저장된 단가 불러오기</Button>}
                   <Button type="button" size="24" onClick={() => { setDraft({ ...draft, expectedUpdated: selected?.updated ?? 0 }); setFailure(""); }}>
                     내 입력 유지
@@ -131,7 +133,7 @@ export function LocalPricing({ onChange }: { onChange: () => void }) {
               </div>
             )}
             {failure && <p role="alert" className="col-span-full text-warning">{failure}</p>}
-            <div className="col-span-full flex flex-wrap items-center justify-end gap-2">
+            <div className="col-span-full flex flex-wrap items-center justify-end gap-2 touch:gap-y-[12px]">
               {model && !hasPrice && <span className="text-dim">단가를 하나 이상 입력하세요.</span>}
               <Button type="button" size="24" disabled={busy} onClick={() => { setDraft(empty); setFailure(""); }}>입력 지우기</Button>
               <Button type="submit" size="24" variant="primary" disabled={blocked || !model || !hasPrice || conflict}>

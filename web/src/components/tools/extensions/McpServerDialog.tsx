@@ -16,7 +16,7 @@ import {
 } from "../../../lib/extensions";
 import { providerPath, sendWithConfirmation, type AskImpact } from "../../../lib/extensions-api";
 import { cn } from "../../../lib/utils";
-import { Modal } from "../../../ui/dialog";
+import { DialogActions, Modal } from "../../../ui/dialog";
 import { Button, IconButton, Input } from "../../../ui/primitives";
 import { McpToolList } from "./McpToolList";
 
@@ -224,13 +224,9 @@ export function McpServerDialog({
         <fieldset className="space-y-1.5">
           <legend className="flex w-full items-center justify-between text-12 font-medium text-text">
             <span>{form.type === "local" ? "환경 변수" : "헤더"}</span>
-            <button
-              type="button"
-              onClick={() => update({ [rowsKey]: [...rows, { key: "", value: "", stored: false }] } as Partial<McpForm>)}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-12 text-accent hover:bg-accent/10 cursor-pointer"
-            >
+            <Button size="24" variant="ghost" className="-mr-2" onClick={() => update({ [rowsKey]: [...rows, { key: "", value: "", stored: false }] } as Partial<McpForm>)}>
               <Plus size={12} /> 추가
-            </button>
+            </Button>
           </legend>
           <p className="text-12 text-faint">
             값은 저장 후 다시 표시되지 않습니다. 비워 두면 저장된 값을 유지하고, 지우려면 행을 삭제하세요.
@@ -300,14 +296,14 @@ export function McpServerDialog({
 
         {saveError && <p className="rounded-md border border-danger/30 bg-danger/10 px-2.5 py-2 text-12 text-danger">{saveError}</p>}
 
-        <div className="flex justify-end gap-2 pt-1">
+        <DialogActions>
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy !== ""}>
             취소
           </Button>
           <Button type="submit" variant="primary" disabled={busy !== "" || (touched && !valid)}>
             {busy === "save" ? "저장 중…" : creating ? "서버 추가" : "변경 저장"}
           </Button>
-        </div>
+        </DialogActions>
       </form>
     </Modal>
   );

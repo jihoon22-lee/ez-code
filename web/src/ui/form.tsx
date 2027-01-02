@@ -11,7 +11,12 @@ export function Field({ label, className, children }: { label: string; className
   );
 }
 
-/** One of a few answers, in a `role="radiogroup"`. */
+/** A few answers beside each other, of which one holds. */
+export function ChoiceRow({ label, children }: { label: string; children: ReactNode }) {
+  return <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-1.5 touch:gap-y-[12px]">{children}</div>;
+}
+
+/** One of them. */
 export function Choice({ checked, onClick, disabled, children }: { checked: boolean; onClick: () => void; disabled?: boolean; children: ReactNode }) {
   return (
     <button
@@ -21,12 +26,22 @@ export function Choice({ checked, onClick, disabled, children }: { checked: bool
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "h-24px cursor-pointer rounded-md border px-2.5 text-12 font-medium transition-colors max-md:h-32px pointer-coarse:h-32px",
+        "touch-hit h-24px touch:h-32px cursor-pointer rounded-md border px-2.5 text-12 font-medium transition-colors",
         checked ? "border-accent/60 bg-accent/15 text-text" : "border-border bg-panel2 text-dim hover:text-text",
       )}
     >
       {children}
     </button>
+  );
+}
+
+/** A box to tick and what it means: the whole line can be pressed. */
+export function Tick({ checked, disabled, onChange, children }: { checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void; children: ReactNode }) {
+  return (
+    <label className={cn("flex min-h-32px touch:min-h-[44px] items-center gap-2 text-13 text-text", disabled ? "cursor-not-allowed" : "cursor-pointer")}>
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} className="shrink-0 accent-accent" />
+      <span className="min-w-0 break-words">{children}</span>
+    </label>
   );
 }
 

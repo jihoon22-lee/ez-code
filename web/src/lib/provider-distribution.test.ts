@@ -10,7 +10,6 @@ import {
   formatFeatureSummary,
   formatSupportRange,
   needsSecurityTrustOptIn,
-  noticeToneClass,
   parseSemverParts,
   securityTrustSummary,
   versionWith,
@@ -110,7 +109,7 @@ describe("distributionNotice (v0.13.0 compatibility reports)", () => {
       ],
     });
     const notice = distributionNotice({ version: "2.4.6", lifecycle: "running", compatibility: compat });
-    expect(notice).toMatchObject({ tone: "info", label: "지원됨 · 검증 구간", summary: "기능 2/4 · 2개 제한" });
+    expect(notice).toMatchObject({ tone: "neutral", label: "지원됨 · 검증 구간", summary: "기능 2/4 · 2개 제한" });
     expect(notice?.detail).toContain(">= 2.2.5, < 3.0.0");
   });
 
@@ -126,7 +125,7 @@ describe("distributionNotice (v0.13.0 compatibility reports)", () => {
       securityTrustMode: "",
     });
     const notice = distributionNotice({ version: "2.9.0", lifecycle: "running", compatibility: compat });
-    expect(notice).toMatchObject({ tone: "info", label: "호환 확인 · 최신", summary: "기능 3/3" });
+    expect(notice).toMatchObject({ tone: "neutral", label: "호환 확인 · 최신", summary: "기능 3/3" });
     expect(notice?.detail).toContain("2.6.7");
   });
 
@@ -189,7 +188,7 @@ describe("distributionNotice (v0.13.0 compatibility reports)", () => {
   it("labels dynamic ACP providers cleanly", () => {
     const compat = makeCompat({ protocol: "acp", tier: "dynamic", continuous: false, minSupported: "", maxMajorExclusive: 0, latestVerified: "" });
     const notice = distributionNotice({ version: "1.0.0", lifecycle: "running", compatibility: compat });
-    expect(notice).toMatchObject({ tone: "info", label: "동적 확인", summary: "기능 3/3" });
+    expect(notice).toMatchObject({ tone: "neutral", label: "동적 확인", summary: "기능 3/3" });
   });
 });
 
@@ -200,15 +199,15 @@ describe("distributionNotice (legacy fallback without compatibility)", () => {
 
   it("handles legacy distribution states for older Daemon snapshots", () => {
     expect(distributionNotice(legacyProvider("2.5.1", { verified: true, pinned: true, applied: "2.5.1" }))).toMatchObject({ tone: "ok", label: "공식 2.5.1" });
-    expect(distributionNotice(legacyProvider("2.4.6", { treatAs: "2.4.3", applied: "2.4.3", compared: "2.4.3", missing: [], problem: "" }))).toMatchObject({ tone: "info", label: "2.4.3과 같게 취급" });
+    expect(distributionNotice(legacyProvider("2.4.6", { treatAs: "2.4.3", applied: "2.4.3", compared: "2.4.3", missing: [], problem: "" }))).toMatchObject({ tone: "neutral", label: "2.4.3과 같게 취급" });
     expect(distributionNotice(legacyProvider("2.4.6", { treatAs: "2.4.3" }, "stopped"))?.label).toBe("2.4.3과 같게 취급 예정");
     expect(distributionNotice(legacyProvider("2.4.6", { problem: "스키마 오류" }))).toMatchObject({ tone: "warn", label: "API 비교 실패" });
     const refused = distributionNotice(legacyProvider("2.2.5", { pinned: true, treatAs: "2.4.3", compared: "2.4.3", missing: ["a", "b", "c", "event d"], problem: "" }));
     expect(refused).toMatchObject({ tone: "warn", label: "2.4.3과 달라 취급하지 않음" });
     expect(refused?.detail).toContain("외 1개");
-    expect(distributionNotice(legacyProvider("2.6.0", {}, "stopped"))).toMatchObject({ tone: "info", label: "확인하지 않은 버전" });
+    expect(distributionNotice(legacyProvider("2.6.0", {}, "stopped"))).toMatchObject({ tone: "neutral", label: "확인하지 않은 버전" });
     expect(distributionNotice(legacyProvider("2.6.0", { compared: "2.5.1", missing: ["POST /x", "event y"], problem: "" }))?.tone).toBe("warn");
-    expect(distributionNotice(legacyProvider("2.4.3", { pinned: true, compared: "2.4.3", missing: [], problem: "" }))).toMatchObject({ tone: "info", label: "공식 파일 아님" });
+    expect(distributionNotice(legacyProvider("2.4.3", { pinned: true, compared: "2.4.3", missing: [], problem: "" }))).toMatchObject({ tone: "neutral", label: "공식 파일 아님" });
   });
 });
 
@@ -237,21 +236,17 @@ describe("compatibility helpers", () => {
     expect(formatFeatureSummary(makeCompat({ totalCount: 0 }))).toBe("");
     expect(formatSupportRange({ minSupported: "2.2.5", maxMajorExclusive: 3 })).toBe(">= 2.2.5, < 3.0.0");
     expect(formatSupportRange(null)).toBe("");
-
-    expect(noticeToneClass("ok")).toContain("text-success");
-    expect(noticeToneClass("warn")).toContain("text-warning");
-    expect(noticeToneClass("info")).toContain("text-accent");
   });
 
   it("summarizes security trust modes and detects when opt-in switch should appear", () => {
     expect(securityTrustSummary(makeCompat({ securityTrustMode: "official_hash" }))).toMatchObject({ tone: "ok" });
-    expect(securityTrustSummary(makeCompat({ securityTrustMode: "user_trust" }))).toMatchObject({ tone: "info" });
+    expect(securityTrustSummary(makeCompat({ securityTrustMode: "user_trust" }))).toMatchObject({ tone: "neutral" });
     expect(securityTrustSummary(makeCompat({ securityTrustMode: "", securityTrusted: false, trustRevoked: true, trustRevokedReason: "메이저 변경" }))).toEqual({
       tone: "warn",
       text: "메이저 변경",
     });
     expect(securityTrustSummary(makeCompat({ securityTrustMode: "", securityTrusted: false, trustRevoked: true, trustRevokedReason: "" })).tone).toBe("warn");
-    expect(securityTrustSummary(makeCompat({ securityTrustMode: "", securityTrusted: false }))).toMatchObject({ tone: "info" });
+    expect(securityTrustSummary(makeCompat({ securityTrustMode: "", securityTrusted: false }))).toMatchObject({ tone: "neutral" });
 
     expect(needsSecurityTrustOptIn("pi-rpc", null)).toBe(false);
     expect(needsSecurityTrustOptIn("v2", null)).toBe(true);

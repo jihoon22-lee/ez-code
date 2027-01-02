@@ -23,8 +23,8 @@ import { SendBar } from "./review/SendBar";
 import { useReviewFiles, type ReviewView } from "./review/use-review-files";
 import { useStaging } from "./review/use-staging";
 
-/** The choices share the width; higher ones for a finger. */
-const WIDE = "flex! [&>button]:flex-1 pointer-coarse:[&>button]:h-9";
+/** The choices share the width. */
+const WIDE = "flex! [&>button]:flex-1";
 
 const viewOf = (side: ReviewFile["side"]): ReviewView => (side === "base" ? "base" : "open");
 
@@ -134,12 +134,12 @@ export function ReviewDialog({ workspace, session, since, card, onClose }: { wor
           onKeyDown={onKeyDown}
           className="ez-modal-content fixed inset-0 z-50 flex flex-col overflow-hidden bg-panel outline-none md:inset-auto md:left-1/2 md:top-1/2 md:h-[90dvh] md:w-[calc(100vw-24px)] md:max-w-[1320px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-xl md:border md:border-border2 md:shadow-2xl"
         >
-          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-3 py-2 md:px-4">
+          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 touch:gap-y-[12px] border-b border-border px-3 py-2 md:px-4">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <FileDiffIcon size={16} className="shrink-0 text-accent" aria-hidden />
-              <DialogPrimitive.Title className="truncate text-14 font-semibold text-text">변경 사항 리뷰</DialogPrimitive.Title>
+              <DialogPrimitive.Title className="truncate text-14 font-semibold text-text">변경 검토</DialogPrimitive.Title>
               {(flow?.branch ?? git?.branch) && (
-                <Badge className="min-w-0 shrink font-mono">
+                <Badge long className="font-mono">
                   <span className="truncate">{flow?.branch ?? git?.branch}</span>
                 </Badge>
               )}
@@ -167,7 +167,7 @@ export function ReviewDialog({ workspace, session, since, card, onClose }: { wor
                 ]}
               />
             )}
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 touch:gap-[12px]">
               <IconButton aria-label="새로고침" title="새로고침" onClick={review.reload} disabled={review.loading}>
                 <RefreshCw size={14} className={review.loading ? "animate-spin" : ""} />
               </IconButton>
@@ -181,7 +181,7 @@ export function ReviewDialog({ workspace, session, since, card, onClose }: { wor
 
           <ReviewContext value={context}>
             {!desktop && (
-              <div className="flex shrink-0 items-center border-b border-border pl-1 pr-1.5">
+              <div className="flex shrink-0 items-center gap-2 border-b border-border pl-1 pr-2">
                 <button
                   type="button"
                   title={file?.path}
@@ -202,7 +202,8 @@ export function ReviewDialog({ workspace, session, since, card, onClose }: { wor
             )}
             <div className="relative flex min-h-0 flex-1">
               {(desktop || listOpen) && lists}
-              <main className="@container/diff min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-code-bg">
+              {/* On a phone the list covers it. */}
+              <main inert={!desktop && listOpen} className="@container/diff min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-code-bg">
                 {review.error !== undefined && review.loaded && (
                   <p role="status" className="border-b border-border bg-warning/10 px-3 py-1.5 text-12 text-warning">
                     변경 목록을 새로 읽지 못했습니다. 이전 상태일 수 있습니다.
@@ -250,7 +251,7 @@ function Since({ branch, commits }: { branch?: string; commits: number }) {
 
 function FileSteps({ at, total, onStep }: { at: number; total: number; onStep: (by: 1 | -1) => void }) {
   return (
-    <div className="flex shrink-0 items-center">
+    <div className="flex shrink-0 items-center touch:gap-[12px]">
       <IconButton aria-label="이전 파일" title="이전 파일 (K)" disabled={at <= 0} onClick={() => onStep(-1)}>
         <ChevronLeft size={15} />
       </IconButton>

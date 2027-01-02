@@ -21,13 +21,6 @@ import { Badge, Button, SwitchButton } from "../../ui/primitives";
 import { useSessionTitle } from "../SessionRow";
 import { SessionLine, StatusMark } from "../work/parts";
 
-const TONE: Record<ReturnType<typeof statusTone>, string> = {
-  ok: "text-success border-success/35 bg-success/10",
-  warn: "text-warning border-warning/35 bg-warning/10",
-  danger: "text-danger border-danger/35 bg-danger/10",
-  none: "",
-};
-
 export interface SchedulesListProps {
   schedules: Schedule[];
   daemon: ZoneSpec;
@@ -74,15 +67,14 @@ export function SchedulesList(props: SchedulesListProps) {
 }
 
 /** A phone gives what can be pressed a line that a finger hits. */
-const PRESSED = "max-md:min-h-[44px] pointer-coarse:min-h-[44px]";
-const ACTION = "touch-hit max-md:h-32px pointer-coarse:h-32px";
+const PRESSED = "touch:min-h-[44px]";
 
 /** A line of a card. */
-function Line({ label, field, className, children }: { label: string; field: string; className?: string; children: ReactNode }) {
+function Line({ label, field, children }: { label: string; field: string; children: ReactNode }) {
   return (
     <>
       <dt className="text-faint">{label}</dt>
-      <dd data-schedule-field={field} className={cn("min-w-0 break-words text-text", className)}>
+      <dd data-schedule-field={field} className="min-w-0 break-words text-text">
         {children}
       </dd>
     </>
@@ -102,6 +94,24 @@ function SessionButton({ sessionKey, onOpen }: { sessionKey: string; onOpen: (ke
         {title}
       </span>
       <SessionLine sessionKey={sessionKey} className="flex-[1_1_14rem]" />
+    </button>
+  );
+}
+
+/** The task a run gives, by its name and how it stands; pressed, it opens. */
+function TaskButton({ task, onOpen }: { task: ListedTask; onOpen: (task: ListedTask) => void }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(task)}
+      className={cn("group/task flex w-full cursor-pointer flex-wrap content-center items-center gap-x-3 gap-y-0.5 text-left", PRESSED)}
+    >
+      <span className="max-w-full truncate text-accent group-hover/task:underline" title={task.title}>
+        #{task.number} {task.title}
+      </span>
+      <span className="flex min-w-0 flex-[1_1_14rem]">
+        <StatusMark status={task.status} label size={13} className="text-dim" />
+      </span>
     </button>
   );
 }
@@ -170,16 +180,13 @@ function ScheduleCard({
           title={sc.enabled ? "켜짐" : "꺼짐"}
           disabled={working}
           onClick={() => onToggle(sc, !sc.enabled)}
-          className="touch-hit mt-0.5"
+          className="mt-0.5"
         />
       </div>
       <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1 text-12">
         {task && (
-          <Line label="맡길 작업" field="task" className="flex items-center gap-2">
-            <button type="button" className={cn("min-w-0 cursor-pointer truncate text-accent hover:underline", PRESSED)} onClick={() => onOpenTask(task)}>
-              #{task.number} {task.title}
-            </button>
-            <StatusMark status={task.status} label size={13} className="text-dim" />
+          <Line label="맡길 작업" field="task">
+            <TaskButton task={task} onOpen={onOpenTask} />
           </Line>
         )}
         {sessionsByKey[sc.session] && (
@@ -205,7 +212,7 @@ function ScheduleCard({
         <Line label="마지막 결과" field="last">
           {sc.lastStatus ? (
             <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-              <Badge className={TONE[tone]}>{statusLabel(sc.lastStatus)}</Badge>
+              <Badge tone={tone}>{statusLabel(sc.lastStatus)}</Badge>
               {sc.lastAt > 0 && <span className="text-faint tabular-nums">{dateTimeText(sc.lastAt, browser, now)}</span>}
               {sc.lastDetail && <span className="text-dim">{sc.lastDetail}</span>}
             </span>
@@ -221,14 +228,14 @@ function ScheduleCard({
         )}
       </dl>
       {sc.repeat !== "once" && (sc.task || sc.repeat === "interval") && <p className="mt-2 text-12 text-dim">{manual}</p>}
-      <div className="mt-3 flex flex-wrap items-center justify-end gap-1.5">
-        <Button size="24" className={ACTION} aria-label="지금 실행" title={manual} disabled={working} onClick={() => onRun(sc)}>
+      <div className="mt-3 flex flex-wrap items-center justify-end gap-1.5 touch:gap-y-[12px]">
+        <Button size="24" aria-label="지금 실행" title={manual} disabled={working} onClick={() => onRun(sc)}>
           <Play size={12} /> 지금 실행
         </Button>
-        <Button size="24" className={ACTION} disabled={working} onClick={() => onEdit(sc)}>
+        <Button size="24" disabled={working} onClick={() => onEdit(sc)}>
           <Pencil size={12} /> 편집
         </Button>
-        <Button size="24" variant="ghost" className={ACTION} disabled={working} onClick={() => onDelete(sc)}>
+        <Button size="24" variant="ghost" disabled={working} onClick={() => onDelete(sc)}>
           <Trash2 size={12} /> 삭제
         </Button>
       </div>

@@ -10,6 +10,7 @@ import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Badge, Button, EmptyState, IconButton, Input, Select } from "../../ui/primitives";
+import { segment } from "../../ui/segment";
 import { McpDeleteDialog } from "./extensions/McpDeleteDialog";
 import { useImpactDialog } from "./extensions/ImpactDialog";
 import { McpServerCard } from "./extensions/McpServerCard";
@@ -366,7 +367,7 @@ function ProviderExtensions({
               <span className="font-medium">{lastApply?.state === "failed" ? "적용하지 못함" : "적용 대기"}</span> —{" "}
               {lastApply?.message || "저장한 변경 사항이 아직 OpenCode에 적용되지 않았습니다."}
             </p>
-            <div className="flex flex-wrap justify-end gap-1.5">
+            <div className="flex flex-wrap justify-end gap-1.5 touch:gap-y-[12px]">
               {lastApply?.state === "failed" && (
                 <Button size="24" variant="ghost" onClick={() => void restartProvider()} disabled={applying}>
                   <RotateCw size={11} /> Provider 다시 시작
@@ -383,7 +384,7 @@ function ProviderExtensions({
       <nav
         role="tablist"
         aria-label="확장 종류"
-        className="flex flex-wrap gap-1 border-b border-border px-2 py-1.5"
+        className="flex flex-wrap gap-1 touch:gap-y-[12px] border-b border-border px-2 py-1.5"
         onKeyDown={(e) => {
           const index = SECTIONS.findIndex((s) => s.id === section);
           const next =
@@ -404,10 +405,7 @@ function ProviderExtensions({
             aria-controls="extensions-tabpanel"
             tabIndex={section === s.id ? 0 : -1}
             onClick={() => setSection(s.id)}
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-12 transition-colors cursor-pointer",
-              section === s.id ? "bg-panel2 font-medium text-text ring-1 ring-border2" : "text-dim hover:bg-panel2/60 hover:text-text",
-            )}
+            className={segment(section === s.id)}
           >
             {s.label}
             <span className={cn("font-mono text-12", section === s.id ? "text-dim" : "text-faint")}>{data ? counts[s.id] : "–"}</span>
@@ -494,7 +492,7 @@ function ProviderExtensions({
                 >
                   <span className="flex items-center justify-between gap-2">
                     <span className="truncate text-13 font-medium text-text">{item.name}</span>
-                    <Badge className={cn("text-12", item.origin === "managed" && "text-accent border-accent/30 bg-accent/10")}>{skillOriginLabel(item.origin)}</Badge>
+                    <Badge>{skillOriginLabel(item.origin)}</Badge>
                   </span>
                   {item.description && <span className="mt-0.5 block text-12 leading-snug text-dim line-clamp-2">{item.description}</span>}
                 </button>
@@ -516,7 +514,7 @@ function ProviderExtensions({
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <span className="truncate font-mono text-12 text-text">{ext.name}</span>
-                            {ext.source && <Badge className="text-12">{ext.source}</Badge>}
+                            {ext.source && <Badge>{ext.source}</Badge>}
                           </div>
                           {ext.description && <p className="mt-0.5 text-12 text-dim line-clamp-2">{ext.description}</p>}
                         </div>
@@ -559,7 +557,7 @@ function ProviderExtensions({
           <button
             type="button"
             onClick={() => setShowBuiltinPlugins((v) => !v)}
-            className="mt-2 w-full rounded-md px-2 py-1.5 text-center text-12 text-dim hover:bg-panel2 hover:text-text cursor-pointer"
+            className="mt-2 w-full touch:min-h-[44px] rounded-md px-2 py-1.5 text-center text-12 text-dim hover:bg-panel2 hover:text-text cursor-pointer"
             aria-expanded={showBuiltinPlugins}
           >
             {showBuiltinPlugins ? "기본 제공 플러그인 숨기기" : `기본 제공 플러그인 ${builtinPlugins.length}개 보기`}
@@ -576,7 +574,7 @@ function ProviderExtensions({
         onSaved={(providerId, name, apply) => afterSave(providerId, `${name} 서버를`, apply)}
       />
       {removeServer !== null && (
-        <McpDeleteDialog key={removeServer} provider={selectedId} name={removeServer}
+        <McpDeleteDialog key={removeServer} provider={selectedId} providerName={provider?.name ?? selectedId} name={removeServer}
           close={() => setRemoveServer(null)}
           saved={(apply) => afterSave(selectedId, `${removeServer} 서버를 삭제하고`, apply)} />
       )}
@@ -631,10 +629,10 @@ function ReadOnlyRow({ item, section }: { item: ExtensionItem; section: Section 
   return (
     <li className="bg-panel2/30 px-3 py-2">
       <div className="flex items-center justify-between gap-2">
-        <span className={cn("truncate text-13 text-text", section !== "agents" && "font-mono text-12")}>
+        <span className={cn("truncate text-text", section === "agents" ? "text-13" : "font-mono text-12")}>
           {section === "commands" ? `/${item.name}` : item.name}
         </span>
-        {failed ? <Badge className="text-12 text-danger border-danger/30 bg-danger/10">실패</Badge> : tag && <Badge className="text-12">{tag}</Badge>}
+        {failed ? <Badge tone="danger">실패</Badge> : tag && <Badge>{tag}</Badge>}
       </div>
       {(item.description || item.error) && <p className={cn("mt-0.5 text-12 leading-snug line-clamp-2", item.error ? "text-danger" : "text-dim")}>{item.error || item.description}</p>}
     </li>

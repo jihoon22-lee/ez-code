@@ -12,6 +12,7 @@ import { useUI } from "../../store/ui-store";
 import { reloadWork, useListedTasks, useWork } from "../../store/work";
 import { ActionMenu, type MenuNode } from "../../ui/action-menu";
 import { Button, EmptyState, IconButton, Input, Select } from "../../ui/primitives";
+import { useElementWidth } from "../../ui/charts/use-width";
 import { useKeptScroll } from "../use-kept-scroll";
 import { NoteDetail } from "./NoteDetail";
 import { NoteList } from "./NoteList";
@@ -40,6 +41,7 @@ export function WorkView() {
   const error = useWork((s) => s.error);
   const [query, setQuery] = useState("");
   const close = useCallback(() => showWorkItem(null), [showWorkItem]);
+  const [view, width] = useElementWidth<HTMLDivElement>();
 
   // A note is written for the Project of the filter, or for the first.
   const home = project || projects[0]?.id || "";
@@ -85,8 +87,8 @@ export function WorkView() {
   }
 
   return (
-    <div className="@container/work relative h-full flex min-h-0" data-work-view={tab}>
-      <div className="flex-1 min-w-0 flex flex-col">
+    <div ref={view} className="@container/work relative h-full flex min-h-0" data-work-view={tab}>
+      <div className="flex-1 min-w-0 flex flex-col" inert={Boolean(item) && width > 0 && width < BESIDE}>
         <div className="shrink-0 px-4 @2xl/work:px-6 pt-4 space-y-3 border-b border-border">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
@@ -103,7 +105,7 @@ export function WorkView() {
               </Button>
             </div>
           </div>
-          <div className="flex flex-col-reverse gap-x-4 gap-y-1 @3xl/work:flex-row @3xl/work:items-center">
+          <div className="flex flex-col-reverse gap-x-4 gap-y-1 touch:gap-y-2 @3xl/work:flex-row @3xl/work:items-center">
             <div role="tablist" aria-label="보는 방법" className="flex @3xl/work:gap-1 -mb-px">
               {TABS.map((t) => (
                 <button
@@ -193,6 +195,9 @@ function download(url: string) {
   link.download = "";
   link.click();
 }
+
+/** From this width on what is open stands beside the lists (`@4xl/work`), below it on top of them. */
+const BESIDE = 784;
 
 /** "확인 필요 2, 진행 중 1": what there is to do, in the order to look at it. */
 function Counts({ project }: { project: string }) {

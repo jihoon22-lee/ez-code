@@ -16,7 +16,7 @@ export function Heading({ label, count, action }: { label: string; count?: numbe
 /** The last row of a list that shows only its first ones. */
 export function MoreRows({ rest, onClick }: { rest: number; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className="w-full py-2 text-13 text-dim hover:text-text hover:bg-panel2/60 cursor-pointer -outline-offset-2">
+    <button type="button" onClick={onClick} className="w-full py-2 touch:min-h-[44px] text-13 text-dim hover:text-text hover:bg-panel2/60 cursor-pointer -outline-offset-2">
       {rest}개 더 보기
     </button>
   );

@@ -3,7 +3,7 @@ import { Check, ChevronDown, Folder } from "lucide-react";
 import { useRef, type KeyboardEvent } from "react";
 import type { Project } from "../../lib/types";
 import { cn } from "../../lib/utils";
-import { SEGMENT } from "./segment";
+import { segment, SEGMENTS } from "../../ui/segment";
 
 /** A radio group drawn as a segmented control; arrow keys move the choice. */
 export function Segmented<T extends string>({
@@ -29,7 +29,7 @@ export function Segmented<T extends string>({
     refs.current[next]?.focus();
   };
   return (
-    <div role="radiogroup" aria-label={label} className={cn("inline-flex shrink-0 items-center rounded-lg border border-border bg-bg p-[3px]", className)}>
+    <div role="radiogroup" aria-label={label} className={cn(SEGMENTS, "shrink-0", className)}>
       {options.map((o, i) => {
         const selected = o.id === value;
         return (
@@ -44,10 +44,7 @@ export function Segmented<T extends string>({
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(o.id)}
             onKeyDown={(e) => onKey(e, i)}
-            className={cn(
-              SEGMENT,
-              selected ? "bg-panel2 text-text shadow-xs ring-1 ring-border2" : "text-dim hover:text-text",
-            )}
+            className={segment(selected)}
           >
             {o.label}
           </button>
@@ -72,7 +69,7 @@ export function ProjectPicker({ projects, selected, onChange }: { projects: Proj
         <button
           type="button"
           aria-label={`프로젝트 필터: ${label}`}
-          className="inline-flex h-32px max-w-[220px] shrink-0 items-center gap-1.5 rounded-lg border border-border bg-bg px-2.5 text-12 font-medium text-text hover:border-border2 cursor-pointer"
+          className="touch-hit inline-flex h-32px max-w-[220px] shrink-0 items-center gap-1.5 rounded-lg border border-border bg-bg px-2.5 text-12 font-medium text-text hover:border-border2 cursor-pointer"
         >
           <Folder size={13} className="shrink-0 text-faint" />
           <span className="truncate">{label}</span>
@@ -91,7 +88,7 @@ export function ProjectPicker({ projects, selected, onChange }: { projects: Proj
               e.preventDefault();
               onChange([]);
             }}
-            className="flex cursor-pointer select-none items-center gap-2 rounded-md px-2.5 py-1.5 outline-none data-[highlighted]:bg-panel2"
+            className="flex touch:min-h-[44px] cursor-pointer select-none items-center gap-2 rounded-md px-2.5 py-1.5 outline-none data-[highlighted]:bg-panel2"
           >
             <span className="flex w-4 justify-center">{selected.length === 0 && <Check size={14} strokeWidth={2.6} className="text-accent" />}</span>
             모든 프로젝트
@@ -105,7 +102,7 @@ export function ProjectPicker({ projects, selected, onChange }: { projects: Proj
                 e.preventDefault();
                 toggle(p.id);
               }}
-              className="flex cursor-pointer select-none items-center gap-2 rounded-md px-2.5 py-1.5 outline-none data-[highlighted]:bg-panel2"
+              className="flex touch:min-h-[44px] cursor-pointer select-none items-center gap-2 rounded-md px-2.5 py-1.5 outline-none data-[highlighted]:bg-panel2"
             >
               <span className="flex w-4 justify-center">{selected.includes(p.id) && <Check size={14} strokeWidth={2.6} className="text-accent" />}</span>
               <span className="truncate">{p.name}</span>

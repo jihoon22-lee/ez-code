@@ -29,7 +29,6 @@ export function SendBar({ workspace, session, comments, hint, onSent, children }
       {count > 0 && (
         <Button
           variant="primary"
-          className="touch-hit"
           onClick={() => {
             saveOpenComment(workspace);
             setSending(true);

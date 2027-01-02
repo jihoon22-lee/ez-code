@@ -42,20 +42,20 @@ export function GitHubItemView({ workspaceId, projectId, kind, repository, item:
 
   return (
     <div className="p-3 space-y-3">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Button size="24" variant="ghost" className="touch-hit mr-auto" onClick={onBack}>
+      <div className="flex flex-wrap items-center gap-1.5 touch:gap-y-[12px]">
+        <Button size="24" variant="ghost" className="mr-auto" onClick={onBack}>
           <ArrowLeft size={12} aria-hidden /> 목록
         </Button>
         {kind === "pulls" && (
-          <Button size="24" className="touch-hit" disabled={busy} onClick={() => void checkout()}>
+          <Button size="24" disabled={busy} onClick={() => void checkout()}>
             <GitBranch size={12} aria-hidden /> 체크아웃
           </Button>
         )}
-        <Button size="24" className="touch-hit" disabled={!read} onClick={() => read && startFrom(projectId, workspaceId, promptOfItem(kind, read))}>
+        <Button size="24" disabled={!read} onClick={() => read && startFrom(projectId, workspaceId, promptOfItem(kind, read))}>
           <MessageSquarePlus size={12} aria-hidden /> 세션 시작
         </Button>
         {!task && (
-          <Button size="24" variant="primary" className="touch-hit" disabled={!read} onClick={() => read && useUI.getState().setWorkDialog({ kind: "new", project: projectId, draft: taskOfItem(kind, read) })}>
+          <Button size="24" variant="primary" disabled={!read} onClick={() => read && useUI.getState().setWorkDialog({ kind: "new", project: projectId, draft: taskOfItem(kind, read) })}>
             <ListPlus size={12} aria-hidden /> 작업으로 만들기
           </Button>
         )}
@@ -66,7 +66,7 @@ export function GitHubItemView({ workspaceId, projectId, kind, repository, item:
           <span className="min-w-0 break-words text-dim">
             이미 작업으로 만들었습니다: <span className="text-text">#{task.number} {task.title}</span>
           </span>
-          <Button size="24" className="touch-hit" onClick={() => useUI.getState().openWork(undefined, { kind: "task", project: task.project, id: task.id })}>
+          <Button size="24" onClick={() => useUI.getState().openWork(undefined, { kind: "task", project: task.project, id: task.id })}>
             <ArrowUpRight size={12} aria-hidden /> 작업 열기
           </Button>
         </div>
@@ -91,7 +91,7 @@ export function GitHubItemView({ workspaceId, projectId, kind, repository, item:
           <div className="text-12 font-semibold text-faint">CI 검사</div>
           <div className="flex flex-wrap gap-1">
             {item.checks.map((ck, i) => (
-              <Badge key={i} className={ck.conclusion === "success" ? "text-success border-success/35" : ck.conclusion === "failure" ? "text-danger border-danger/35" : ""}>
+              <Badge key={i} tone={ck.conclusion === "success" ? "ok" : ck.conclusion === "failure" ? "danger" : "neutral"}>
                 {ck.conclusion === "success" ? <CheckCircle2 size={10} aria-label="통과" /> : ck.conclusion === "failure" ? <XCircle size={10} aria-label="실패" /> : null}
                 {ck.name}
               </Badge>
@@ -117,10 +117,10 @@ export function GitHubItemView({ workspaceId, projectId, kind, repository, item:
       {item.commentsUnavailable && <Trouble text="코멘트를 읽지 못했습니다." action="다시 시도" onAction={again} />}
       {item.moreComments && <p className="text-12 text-dim">코멘트는 처음 20개만 표시합니다. 전체 코멘트는 GitHub에서 확인하세요.</p>}
       {item.comments && item.comments.length > 0 && (
-        <div className="space-y-2 pt-2 border-t border-border">
-          <div className="text-12 font-semibold text-faint">코멘트 ({item.comments.length})</div>
+        <div className="divide-y divide-border border-t border-border">
+          <div className="py-2 text-12 font-semibold text-faint">코멘트 ({item.comments.length})</div>
           {item.comments.map((cm, i) => (
-            <div key={i} className="rounded-md bg-panel2/40 border border-border p-2.5 space-y-1">
+            <div key={i} className="space-y-1 py-2.5">
               <div className="font-mono text-12 text-accent">{cm.author}</div>
               <Outside text={cm.body} workspaceId={workspaceId} />
             </div>

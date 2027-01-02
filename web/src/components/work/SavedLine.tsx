@@ -95,7 +95,7 @@ export function SavedLine({
             giveUp();
           }
         }}
-        className={cn("border-transparent hover:border-border focus:border-accent focus:bg-bg", className)}
+        className={cn("bg-transparent border-transparent hover:border-border focus:border-accent focus:bg-bg", className)}
       />
       {failed?.theirs !== undefined && draft ? (
         <ConflictChoice mine={draft.text} theirs={failed.theirs} onMine={() => void save(failed.theirs)} onTheirs={giveUp} />

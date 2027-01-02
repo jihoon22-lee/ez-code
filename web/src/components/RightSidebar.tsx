@@ -103,7 +103,7 @@ function ToolsPlace({ project, workspace, session }: { project: Project; workspa
   const several = project.workspaces.length > 1;
   if (!several && home === workspace.id) return null;
   return (
-    <div data-tools-place className="min-h-[34px] max-md:min-h-[44px] pointer-coarse:min-h-[44px] px-3 flex items-center gap-2 border-b border-border text-12 text-dim shrink-0">
+    <div data-tools-place className="min-h-[34px] touch:min-h-[44px] px-3 flex items-center gap-2 border-b border-border text-12 text-dim shrink-0">
       {project.id !== session?.project && (
         <span title={project.directory} className="truncate min-w-0 text-text font-medium">{project.name}</span>
       )}
@@ -114,7 +114,7 @@ function ToolsPlace({ project, workspace, session }: { project: Project; workspa
           title={workspace.directory}
           value={workspace.id}
           onChange={(e) => pick(project.id, e.target.value)}
-          className="h-24px max-md:h-32px pointer-coarse:h-32px max-w-full min-w-0 text-12 max-md:text-13 pointer-coarse:text-13 rounded-md bg-transparent text-dim hover:text-text cursor-pointer"
+          className="h-24px touch:h-32px max-w-full min-w-0 text-12 touch:text-13 rounded-md bg-transparent text-dim hover:text-text cursor-pointer"
         >
           {project.workspaces.map((w) => (
             <option key={w.id} value={w.id}>{workspaceLabel(w)}</option>
@@ -124,7 +124,7 @@ function ToolsPlace({ project, workspace, session }: { project: Project; workspa
         <span title={workspace.directory} className="truncate flex-1 min-w-0">{workspaceLabel(workspace)}</span>
       )}
       {home && home !== workspace.id && (
-        <Button size="24" variant="ghost" className="touch-hit ml-auto shrink-0" title="지금 보는 세션의 작업 경로로 돌아갑니다" onClick={toSession}>
+        <Button size="24" variant="ghost" className="ml-auto shrink-0" title="지금 보는 세션의 작업 경로로 돌아갑니다" onClick={toSession}>
           세션 경로로
         </Button>
       )}

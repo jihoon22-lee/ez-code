@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowRight, CheckCircle2, FolderGit2, RefreshCw, Rocket, Server, Sparkles } from "lucide-react";
+import { ArrowRight, CheckCircle2, FolderGit2, RefreshCw, Rocket, Server } from "lucide-react";
 import { hasProjectTrust, registrationRequest, wideRefusal, WIDE_CONFIRM_LABEL } from "../../lib/project-trust";
 import { TrustAnswerField, WideNotice } from "../ProjectTrust";
 import { api, ApiError } from "../../lib/api";
+import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { startHere } from "../../store/start-from";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
-import { Modal } from "../../ui/dialog";
-import { Badge, Button, Input } from "../../ui/primitives";
+import { DialogActions, Modal } from "../../ui/dialog";
+import { Badge, Button, IconButton, Input } from "../../ui/primitives";
+import { segment, SEGMENTS } from "../../ui/segment";
 
 interface DetectedCLI {
   kind: string;
@@ -134,7 +136,7 @@ export function OnboardingWizard({
     <Modal open={open} onOpenChange={onOpenChange} title="빠른 시작 설정" className="max-w-lg">
       <div className="space-y-4">
         {/* Step Indicator */}
-        <div className="flex items-center gap-2 text-12">
+        <div className={cn(SEGMENTS, "flex-wrap touch:gap-y-[12px]")}>
           {[
             [1, "1. CLI 감지"],
             [2, "2. 프로젝트 등록"],
@@ -143,12 +145,9 @@ export function OnboardingWizard({
             <button
               key={n}
               type="button"
+              aria-current={step === n ? "step" : undefined}
               onClick={() => setStep(n as 1 | 2 | 3)}
-              className={`px-2.5 py-1 rounded-md border cursor-pointer transition-colors ${
-                step === n
-                  ? "bg-accent/15 text-accent border-accent/45 font-medium"
-                  : "bg-panel2 text-dim border-border hover:text-text"
-              }`}
+              className={segment(step === n)}
             >
               {label}
             </button>
@@ -161,9 +160,9 @@ export function OnboardingWizard({
               <p className="text-13 text-dim">
                 이 기기에 설치된 공식 에이전트 CLI를 자동 감지합니다. 로그인 정보나 프로필 파일은 읽거나 복사하지 않습니다.
               </p>
-              <Button size="24" variant="ghost" disabled={loading} onClick={() => void detect()}>
-                <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
-              </Button>
+              <IconButton aria-label="다시 찾기" title="다시 찾기" disabled={loading} onClick={() => void detect()}>
+                <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
+              </IconButton>
             </div>
 
             {loading && !data ? (
@@ -182,14 +181,14 @@ export function OnboardingWizard({
                     <div key={cli.kind} className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-border bg-panel2/50">
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 text-13 font-medium text-text">
-                          <Server size={13} className="text-accent shrink-0" />
+                          <Server size={13} className="text-dim shrink-0" />
                           <span>{cli.label}</span>
                           {cli.version && <Badge>{cli.version}</Badge>}
                         </div>
                         <div className="text-12 font-mono text-faint truncate">{cli.path}</div>
                       </div>
                       {cli.registered ? (
-                        <Badge className="text-success shrink-0">등록됨</Badge>
+                        <Badge tone="ok">등록됨</Badge>
                       ) : (
                         <Button
                           size="24"
@@ -212,10 +211,10 @@ export function OnboardingWizard({
               </div>
             )}
 
-            <div className="flex items-center justify-between pt-2 border-t border-border">
+            <DialogActions>
               <Button
-                size="24"
                 variant="ghost"
+                className="mr-auto"
                 onClick={() => {
                   onOpenChange(false);
                   openProviders();
@@ -226,7 +225,7 @@ export function OnboardingWizard({
               <Button variant="primary" onClick={() => setStep(2)}>
                 다음 단계 <ArrowRight size={13} />
               </Button>
-            </div>
+            </DialogActions>
           </div>
         )}
 
@@ -236,9 +235,9 @@ export function OnboardingWizard({
               작업을 진행할 로컬 Git 저장소나 폴더 경로를 등록하세요.
             </p>
             {data?.suggestedProject && (
-              <div className="p-2.5 rounded-lg border border-accent/40 bg-accent/10 flex items-center justify-between gap-2 text-12">
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-border bg-panel2/50 text-12">
                 <div className="min-w-0 flex items-center gap-2">
-                  <FolderGit2 size={14} className="text-accent shrink-0" />
+                  <FolderGit2 size={14} className="text-dim shrink-0" />
                   <div className="min-w-0">
                     <div className="font-medium text-text truncate">{data.suggestedProject.name}</div>
                     <div className="font-mono text-dim truncate">{data.suggestedProject.directory}</div>
@@ -270,19 +269,17 @@ export function OnboardingWizard({
             </div>
             {hasProjectTrust(features) && <TrustAnswerField checked={trust} onChange={setTrust} disabled={registeringProject} />}
             {wide && <WideNotice sentence={wide} />}
-            <div className="flex items-center justify-between pt-2 border-t border-border">
-              <Button type="button" variant="ghost" onClick={() => setStep(1)}>
+            <DialogActions>
+              <Button type="button" variant="ghost" className="mr-auto" onClick={() => setStep(1)}>
                 이전
               </Button>
-              <div className="flex items-center gap-1.5">
-                <Button type="button" variant="ghost" onClick={() => setStep(3)}>
-                  건너뛰기
-                </Button>
-                <Button type="submit" variant="primary" disabled={registeringProject || !projectDir.trim()}>
-                  {registeringProject ? "등록 중…" : wide ? WIDE_CONFIRM_LABEL : "프로젝트 등록"}
-                </Button>
-              </div>
-            </div>
+              <Button type="button" variant="ghost" onClick={() => setStep(3)}>
+                건너뛰기
+              </Button>
+              <Button type="submit" variant="primary" disabled={registeringProject || !projectDir.trim()}>
+                {registeringProject ? "등록 중…" : wide ? WIDE_CONFIRM_LABEL : "프로젝트 등록"}
+              </Button>
+            </DialogActions>
           </form>
         )}
 
@@ -300,7 +297,7 @@ export function OnboardingWizard({
                 </div>
               </div>
             </div>
-            <div className="flex items-center justify-between pt-2 border-t border-border">
+            <DialogActions>
               <Button variant="ghost" onClick={() => onOpenChange(false)}>
                 닫기
               </Button>
@@ -313,24 +310,10 @@ export function OnboardingWizard({
               >
                 <Rocket size={13} /> 첫 세션 시작하기
               </Button>
-            </div>
+            </DialogActions>
           </div>
         )}
       </div>
     </Modal>
-  );
-}
-
-export function OnboardingBanner({ onOpen }: { onOpen: () => void }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-accent/10 border border-accent/35 text-13">
-      <div className="flex items-center gap-2 text-text">
-        <Sparkles size={15} className="text-accent shrink-0" />
-        <span>처음이신가요? 설치된 AI CLI를 자동 감지하고 첫 프로젝트를 1분 안에 연결할 수 있습니다.</span>
-      </div>
-      <Button size="24" variant="primary" onClick={onOpen}>
-        빠른 시작 마법사
-      </Button>
-    </div>
   );
 }

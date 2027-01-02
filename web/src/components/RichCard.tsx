@@ -34,8 +34,8 @@ import { sendSurfaceAnswer } from "../store/scoped-surfaces";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { Elapsed } from "../ui/elapsed";
-import { Button, Input, Select } from "../ui/primitives";
-import { OPTION, OPTION_OFF, OPTION_ON, TILE, TILE_SHAPE, TILE_TITLE } from "./a2ui-tile";
+import { Button, IconButton, Input, Select } from "../ui/primitives";
+import { OPEN_PART, OPTION, OPTION_OFF, OPTION_ON, TILE, TILE_SHAPE, TILE_TITLE } from "./a2ui-tile";
 import { WAITING_EDGE } from "./approval/CardHead";
 import { BarChartBlock, ComparisonBlock, LineChartBlock, PieChartBlock, SeriesChartBlock } from "./A2UICharts";
 import {
@@ -210,7 +210,7 @@ export const RichCard = memo(function RichCard({
       className={cn("@container my-3 rounded-lg border overflow-hidden", waits ? WAITING_EDGE : "border-border bg-panel")}
     >
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 pt-3.5">
-        <span className="min-w-0 text-14 font-semibold text-text break-keep [overflow-wrap:anywhere]">{entry.title}</span>
+        <span className="min-w-0 text-14 font-semibold text-text [overflow-wrap:anywhere]">{entry.title}</span>
         {entry.scope && answerRoute === "session" && (
           // A form in a panel, waiting in this timeline: say where else it shows.
           <span data-surface-scope={entry.scope} title={`${scopeLabel(entry.scope)} 화면 · ${entry.slot ?? ""}`} className="min-w-0 truncate text-12 text-dim">
@@ -244,7 +244,7 @@ export const RichCard = memo(function RichCard({
               const isRequired = field.required !== false;
               if (field.type === "checkbox") {
                 return (
-                  <label key={field.id} className="flex items-center gap-2.5 pointer-coarse:min-h-[44px] text-text cursor-pointer">
+                  <label key={field.id} className="flex items-center gap-2.5 touch:min-h-[44px] text-text cursor-pointer">
                     <input
                       type="checkbox"
                       checked={formValues[field.id] === "true"}
@@ -261,7 +261,7 @@ export const RichCard = memo(function RichCard({
                   <div key={field.id} className="space-y-1.5">
                     <div className="flex items-center justify-between">
                       <label className="font-medium text-text">{field.label}</label>
-                      <span className="font-mono text-accent tabular-nums">{Number.isFinite(numVal) ? numVal : field.min}</span>
+                      <span className="font-mono text-text tabular-nums">{Number.isFinite(numVal) ? numVal : field.min}</span>
                     </div>
                     <input
                       type="range"
@@ -368,7 +368,7 @@ export const RichCard = memo(function RichCard({
                 </div>
               );
             })}
-            <Button type="submit" variant="primary" className="touch-hit" disabled={busy}>
+            <Button type="submit" variant="primary" disabled={busy}>
               {busy ? "전송 중…" : "보내기"}
             </Button>
           </form>
@@ -400,7 +400,6 @@ export const RichCard = memo(function RichCard({
                 type="button"
                 size="24"
                 variant="primary"
-                className="touch-hit"
                 onClick={() => {
                   const text = queuedItems.join("\n");
                   setQueuedItems([]);
@@ -410,13 +409,13 @@ export const RichCard = memo(function RichCard({
                 선택 내용 보내기
               </Button>
             </div>
-            <div className="flex flex-wrap gap-1">
+            <div className="flex flex-wrap gap-1 touch:gap-[12px]">
               {queuedItems.map((item) => (
-                <span key={item} className="inline-flex items-center gap-1 rounded bg-panel px-2 py-0.5 text-12 text-text">
+                <span key={item} className="inline-flex touch:h-32px items-center rounded bg-panel pl-2 text-12 text-text">
                   <span className="truncate max-w-[200px]" title={item}>{item}</span>
-                  <button type="button" aria-label="선택 제거" onClick={() => toggleQueued(item)} className="touch-hit text-faint hover:text-danger cursor-pointer">
+                  <IconButton size="24" danger aria-label={`${item} 빼기`} title="빼기" onClick={() => toggleQueued(item)}>
                     <X size={11} />
-                  </button>
+                  </IconButton>
                 </span>
               ))}
             </div>
@@ -497,7 +496,7 @@ function SortableTableView({ columns, rows }: { columns: string[]; rows: string[
                   <button
                     type="button"
                     onClick={() => toggleSort(ci)}
-                    className="w-full flex items-center justify-between gap-1.5 px-2.5 py-1.5 text-left cursor-pointer hover:bg-panel3/70"
+                    className="w-full touch:min-h-[44px] flex items-center justify-between gap-1.5 px-2.5 py-1.5 text-left cursor-pointer hover:bg-panel3/70"
                   >
                     <span className="truncate">{col}</span>
                     {sortCol === ci ? (
@@ -613,7 +612,7 @@ function CodeSnippetBlock({
       <button
         type="button"
         onClick={() => onJump(workspaceId, block.path!, { line: block.line, diff: isDiff })}
-        className="touch-hit inline-flex max-w-full items-center gap-1.5 py-0.5 text-left text-12 font-mono text-accent hover:underline cursor-pointer"
+        className="inline-flex min-h-24px touch:min-h-[44px] max-w-full items-center gap-1.5 text-left text-12 font-mono text-accent hover:underline cursor-pointer"
       >
         {isDiff ? <FileDiff size={13} className="shrink-0" /> : <FileCode2 size={13} className="shrink-0" />}
         <span className="min-w-0 [overflow-wrap:anywhere]">
@@ -633,14 +632,14 @@ function CodeSnippetBlock({
   }
 
   return (
-    <div data-a2ui-block={block.kind} className="col-span-full min-w-0 space-y-1.5">
+    <div data-a2ui-block={block.kind} className={cn(OPEN_PART, "space-y-1.5")}>
       <div className="flex items-baseline gap-2">
         <span className={TILE_TITLE}>{block.label}</span>
         {block.path && (
           <button
             type="button"
             onClick={() => onJump(workspaceId, block.path!, { line: block.line, diff: isDiff })}
-            className="touch-hit min-w-0 text-left text-12 font-mono text-accent hover:underline [overflow-wrap:anywhere] cursor-pointer"
+            className="min-h-24px touch:min-h-[44px] min-w-0 text-left text-12 font-mono text-accent hover:underline [overflow-wrap:anywhere] cursor-pointer"
           >
             {block.path}
             {block.line ? `:${block.line}` : ""}
@@ -717,7 +716,7 @@ function TabsBlockView({
             aria-selected={idx === active}
             onClick={() => setActive(idx)}
             className={cn(
-              "px-2.5 py-1.5 pointer-coarse:py-[12px] text-13 font-medium border-b-2 -mb-px cursor-pointer transition-colors",
+              "h-32px touch:h-[44px] px-2.5 text-13 font-medium border-b-2 -mb-px cursor-pointer transition-colors",
               idx === active ? "border-accent text-text" : "border-transparent text-dim hover:text-text",
             )}
           >
@@ -770,7 +769,7 @@ function DetailsBlockView({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="group/details flex min-h-[24px] pointer-coarse:min-h-[44px] w-full items-center gap-1.5 text-left text-13 font-medium text-text cursor-pointer"
+        className="group/details flex min-h-24px touch:min-h-[44px] w-full items-center gap-1.5 text-left text-13 font-medium text-text cursor-pointer"
       >
         {open ? <ChevronDown size={13} className="text-faint group-hover/details:text-text shrink-0" /> : <ChevronRight size={13} className="text-faint group-hover/details:text-text shrink-0" />}
         <span className="min-w-0 [overflow-wrap:anywhere]">{block.label}</span>
@@ -829,7 +828,7 @@ function BlockView({
   if (block.kind === "heading") {
     return (
       <div data-a2ui-block="heading" className="col-span-full pt-1">
-        <div className="text-14 font-semibold text-text break-keep [overflow-wrap:anywhere]">{block.label}</div>
+        <div className="text-14 font-semibold text-text [overflow-wrap:anywhere]">{block.label}</div>
         {resolvedText && <div className="text-13 text-dim">{resolvedText}</div>}
       </div>
     );

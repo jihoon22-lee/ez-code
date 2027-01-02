@@ -29,7 +29,7 @@ export function TaskHead({ task, editor, onTrouble, onClose }: { task: ListedTas
     statusChoices(task.status).map((status) => ({ id: status, label: STATUS_LABEL[status], icon: <StatusMark status={status} />, onSelect: () => void setStatus(status) }));
 
   return (
-    <header className="sticky top-0 z-10 flex flex-wrap items-center gap-x-1.5 gap-y-2 border-b border-border bg-bg @4xl/work:bg-panel px-4 @2xl/work:px-5 py-2">
+    <header className="sticky top-0 z-10 flex flex-wrap items-center gap-x-1.5 gap-y-2 touch:gap-y-[12px] border-b border-border bg-bg @4xl/work:bg-panel px-4 @2xl/work:px-5 py-2">
       <span className="text-13 font-mono text-dim tabular-nums">#{task.number}</span>
       <ActionMenu
         align="start"
@@ -53,7 +53,7 @@ export function TaskHead({ task, editor, onTrouble, onClose }: { task: ListedTas
       <div className={cn("flex gap-1.5", (task.status === "review" || task.status === "proposed") && "order-last w-full *:flex-1 @md/task:order-none @md/task:w-auto @md/task:*:flex-none")}>
         <NextStep task={task} setStatus={setStatus} />
       </div>
-      <div className="flex items-center">
+      <div className="flex items-center touch:gap-[12px]">
         <ActionMenu
           header={`#${task.number} ${task.title}`}
           items={menu}

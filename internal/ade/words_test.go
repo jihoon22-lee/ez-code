@@ -22,6 +22,7 @@ var oldWords = []struct {
 	{regexp.MustCompile(`새 작업(을 (일시|받)|이 일시| 일시)`), "새 실행"},
 	{regexp.MustCompile(`워크스페이스`), "작업 경로"},
 	{regexp.MustCompile(`워크트리`), "Worktree"},
+	{regexp.MustCompile(`Hunk[^A-Za-z]*[가-힣]`), "블록"},
 	{regexp.MustCompile(`(^|[^A-Za-z.])(Project|Workspace)[^A-Za-z]*[가-힣]|[가-힣][^A-Za-z]*(Project|Workspace)([^A-Za-z]|$)`), "프로젝트, 작업 경로"},
 }
 

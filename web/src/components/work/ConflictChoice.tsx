@@ -32,7 +32,7 @@ export function ConflictChoice({ mine, theirs, onMine, onTheirs, noun = "글", s
       </p>
       <Version title={`내 ${noun}`} text={mine} other={theirs} />
       <Version title={`바뀐 ${noun}`} text={theirs} other={mine} />
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 touch:gap-y-[12px]">
         <Button variant="primary" onClick={onMine}>
           {save}
         </Button>

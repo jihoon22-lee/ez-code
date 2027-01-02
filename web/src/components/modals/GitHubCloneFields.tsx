@@ -4,6 +4,7 @@ import { api, ApiError } from "../../lib/api";
 import { PUBLIC_GITHUB } from "../../lib/github-host";
 import { reloadGitHubHosts, useGitHubHosts } from "../../store/github-hosts";
 import { Button, Input, Select } from "../../ui/primitives";
+import { Tick } from "../../ui/form";
 import { AddGitHubServer } from "../settings/GitHubServers";
 import { Trouble } from "../work/detail-parts";
 
@@ -35,7 +36,7 @@ export function GitHubCloneFields({ host, repository, useLogin, busy, onHost, on
             {missing && <option disabled value={host}>{host} (미등록)</option>}
             {(hosts ?? [PUBLIC_GITHUB]).map((domain) => <option key={domain}>{domain}</option>)}
           </Select>
-          <Button disabled={busy} aria-expanded={adding} onClick={() => setAdding(!adding)} className="touch-hit">
+          <Button disabled={busy} aria-expanded={adding} onClick={() => setAdding(!adding)}>
             <Plus size={13} aria-hidden /> {adding ? "닫기" : "서버 등록"}
           </Button>
         </div>
@@ -65,10 +66,7 @@ export function GitHubCloneFields({ host, repository, useLogin, busy, onHost, on
           <p role="alert" className="text-12 text-warning break-words">주소에 있는 {address} 서버를 먼저 등록하고 선택하세요.</p>
         )}
       </div>
-      <label className="flex items-center gap-2 text-13 text-dim cursor-pointer">
-        <input type="checkbox" checked={useLogin} disabled={busy || missing} onChange={(e) => onLogin(e.target.checked)} className="accent-accent" />
-        <span className="break-words">{host}의 gh 로그인으로 검색·복제</span>
-      </label>
+      <Tick checked={useLogin} disabled={busy || missing} onChange={onLogin}>{host}의 gh 로그인으로 검색·복제</Tick>
       {useLogin && !missing && <RepositorySearch key={host} host={host} disabled={busy} onPick={onRepository} />}
     </>
   );
@@ -112,7 +110,7 @@ function RepositorySearch({ host, disabled, onPick }: { host: string; disabled: 
             }
           }}
         />
-        <Button className="touch-hit" disabled={disabled || searching} onClick={() => void search()}>
+        <Button disabled={disabled || searching} onClick={() => void search()}>
           <Search size={13} aria-hidden /> {searching ? "검색 중…" : term.trim() ? "검색" : "내 저장소"}
         </Button>
       </div>

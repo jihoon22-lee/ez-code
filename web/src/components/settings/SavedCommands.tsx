@@ -59,7 +59,7 @@ export function SavedCommands({ project }: { project: Pick<Project, "id" | "conf
       <Group title={t("saved.title")} note={saved.length > 0 && unread} data-boundary="saved">
         {saved.length > 0 ? saved.map((a) => (
           <Row key={a.provider + a.id} title={what(a.resource)} detail={line(a)} data-saved={a.resource}>
-            <Button size="24" className="touch-hit ml-auto" aria-label={t("access.revoke.aria", { name: a.resource })} disabled={busy !== ""} onClick={() => void revoke(a)}>
+            <Button size="24" className="ml-auto" aria-label={t("access.revoke.aria", { name: a.resource })} disabled={busy !== ""} onClick={() => void revoke(a)}>
               {t("access.revoke")}
             </Button>
           </Row>

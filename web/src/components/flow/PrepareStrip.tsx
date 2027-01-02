@@ -42,20 +42,20 @@ export function PrepareStrip({ workspace, session, run }: { workspace: string; s
           </span>
         </span>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Button size="24" variant="ghost" className="touch-hit" onClick={() => useUI.getState().setFlowDialog({ kind: "output", run: run.id })}>
+      <div className="flex flex-wrap items-center gap-1.5 touch:gap-y-[12px]">
+        <Button size="24" variant="ghost" onClick={() => useUI.getState().setFlowDialog({ kind: "output", run: run.id })}>
           출력 보기
         </Button>
         {active ? (
-          <Button size="24" className="touch-hit" disabled={busy} onClick={() => void act("준비 명령을 멈추지 못했습니다", () => stopRun(run.id))}>
+          <Button size="24" disabled={busy} onClick={() => void act("준비 명령을 멈추지 못했습니다", () => stopRun(run.id))}>
             멈추기
           </Button>
         ) : (
           <>
-            <Button size="24" className="touch-hit" disabled={busy} onClick={() => void act("건너뛰지 못했습니다", () => prepareWorkspace(workspace, "skip"))}>
+            <Button size="24" disabled={busy} onClick={() => void act("건너뛰지 못했습니다", () => prepareWorkspace(workspace, "skip"))}>
               {queued ? "건너뛰고 보내기" : "건너뛰기"}
             </Button>
-            <Button size="24" variant="primary" className="touch-hit" disabled={busy} onClick={() => void act("준비 명령을 다시 실행하지 못했습니다", () => prepareWorkspace(workspace, "again"))}>
+            <Button size="24" variant="primary" disabled={busy} onClick={() => void act("준비 명령을 다시 실행하지 못했습니다", () => prepareWorkspace(workspace, "again"))}>
               다시 실행
             </Button>
           </>

@@ -10,7 +10,7 @@ import { cn, formatKiB } from "../../lib/utils";
 import { getFocusedSessionKey, useUI } from "../../store/ui-store";
 import { formatCompact, formatExact, isoDate } from "../../ui/charts/chart-math";
 import { Meter, Sparkline } from "../../ui/charts/Sparkline";
-import { Badge, Button } from "../../ui/primitives";
+import { Badge, Button, IconButton } from "../../ui/primitives";
 import { useUsageData, useUsageStores } from "../usage/use-usage-data";
 import { ContextUsageSection } from "./ContextUsageSection";
 
@@ -122,13 +122,12 @@ function ProjectUsagePanel({ projectId, active }: { projectId: string; active: b
     <div className="h-full space-y-5 overflow-y-auto p-3">
       <div className="flex items-center justify-between gap-2">
         <span className="text-12 font-semibold text-text">프로젝트 사용량</span>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-2">
           <Button size="24" variant="ghost" aria-label="프로젝트 사용량 자세히 보기" onClick={() => openUsage({ projects: [projectId] })}>
             자세히 보기 <ArrowRight size={12} />
           </Button>
-          <Button
-            size="24"
-            variant="ghost"
+          <IconButton
+            size="bar"
             aria-label="새로고침"
             onClick={() => {
               usage.reload();
@@ -136,7 +135,7 @@ function ProjectUsagePanel({ projectId, active }: { projectId: string; active: b
             }}
           >
             <RefreshCw size={12} className={usage.loading || reading.loading ? "animate-spin" : ""} />
-          </Button>
+          </IconButton>
         </div>
       </div>
 
@@ -228,7 +227,7 @@ function ProjectUsagePanel({ projectId, active }: { projectId: string; active: b
                         onAuxClick={(e) => {
                           if (e.button === 1 && live) openSession(r.key, "other");
                         }}
-                        className={cn("flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-12 transition-colors", live ? "hover:bg-panel2 cursor-pointer" : "opacity-70")}
+                        className={cn("flex w-full touch:min-h-[44px] items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-12 transition-colors", live ? "hover:bg-panel2 cursor-pointer" : "opacity-70")}
                       >
                         <span className="min-w-0 truncate text-text">
                           {r.title || "제목 없는 세션"}
@@ -258,9 +257,9 @@ function ProjectUsagePanel({ projectId, active }: { projectId: string; active: b
             <MetricBox label="Daemon 메모리" value={formatKiB(load.load.daemonRSSKiB)} sub={`Heap ${formatKiB(load.load.heapAllocKiB)}`} />
             <MetricBox label="활성 스트림" value={String(load.load.liveStreams)} sub={`고루틴 ${load.load.goroutines}`} />
           </div>
-          <div className="space-y-1.5">
+          <div className="divide-y divide-border">
             {load.load.providers.map((p) => (
-              <div key={p.id} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-panel2/50 px-2.5 py-2 text-12">
+              <div key={p.id} className="flex items-center justify-between gap-2 py-2 text-12">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 font-medium text-text">
                     <Server size={12} className="shrink-0 text-dim" />
@@ -271,7 +270,7 @@ function ProjectUsagePanel({ projectId, active }: { projectId: string; active: b
                     {p.rssKiB ? ` · ${formatKiB(p.rssKiB)}` : ""}
                   </div>
                 </div>
-                <Badge className={p.lifecycle === "running" ? "border-success/35 bg-success/10 text-success" : ""}>
+                <Badge tone={p.lifecycle === "running" ? "ok" : "neutral"}>
                   <Activity size={10} /> {p.lifecycle === "running" ? "실행" : p.lifecycle}
                 </Badge>
               </div>

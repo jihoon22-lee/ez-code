@@ -42,7 +42,7 @@ export function ConnectedBrowsers() {
       title={t("settings.browsers.title")}
       holds={t("settings.holds.all")}
       action={current && (
-        <Button size="24" className="touch-hit" disabled={busy !== ""} onClick={() => void end(current, () => api("/auth/logout", { method: "POST" }), "로그아웃 실패")}>
+        <Button size="24" disabled={busy !== ""} onClick={() => void end(current, () => api("/auth/logout", { method: "POST" }), "로그아웃 실패")}>
           {t("settings.browsers.logout")}
         </Button>
       )}
@@ -64,7 +64,6 @@ export function ConnectedBrowsers() {
               ) : (
                 <Button
                   size="24"
-                  className="touch-hit"
                   aria-label={t("settings.browsers.end.aria", { name: b.name })}
                   disabled={busy !== ""}
                   onClick={() => void end(b.id, () => api(`/auth/browsers/${encodeURIComponent(b.id)}`, { method: "DELETE" }), "연결 해제 실패")}

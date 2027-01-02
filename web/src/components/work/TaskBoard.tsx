@@ -172,7 +172,7 @@ function ColumnJumps({
     };
   }, [board]);
   return (
-    <nav aria-label="열로 가기" className="@3xl/board:hidden shrink-0 flex gap-1 overflow-x-auto ez-tab-scroller px-4 @2xl/work:px-6 pt-2.5">
+    <nav aria-label="열로 가기" className="@3xl/board:hidden shrink-0 flex gap-1 overflow-x-auto ez-tab-scroller px-4 @2xl/work:px-6 pt-2.5 touch:pb-[6px]">
       {columns.map((status) => (
         <button
           key={status}
@@ -184,7 +184,7 @@ function ColumnJumps({
             requestAnimationFrame(() => board.current?.querySelector(`[data-board-column="${status}"]`)?.scrollIntoView({ inline: "start", block: "nearest" }));
           }}
           className={cn(
-            "touch-hit shrink-0 h-32px px-2.5 rounded-md text-13 whitespace-nowrap cursor-pointer",
+            "touch-hit shrink-0 h-32px px-2 rounded-md text-13 whitespace-nowrap cursor-pointer",
             at === status ? "bg-panel3 text-text font-medium" : "text-dim hover:text-text",
           )}
         >

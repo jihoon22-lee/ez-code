@@ -193,7 +193,7 @@ function Editor({ project, id, onClose }: { project: string; id: string; onClose
             <Button
               variant="ghost"
               size="24"
-              className={cn("touch-hit", APART)}
+              className={APART}
               aria-label="이 메모로 세션 시작"
               title="이 메모로 세션 시작"
               onClick={() => startFrom(project, "", promptOfNote(title, body, Boolean(note.pinned) && !draft))}
@@ -263,7 +263,7 @@ function Unsaved({ editor, cameBack }: { editor: ReturnType<typeof useNoteEditor
   return (
     <p role="status" className="ml-auto flex items-center gap-1 min-w-0 text-12 text-dim">
       <span className="truncate">{editor.draft ? (cameBack ? "지난번에 저장하지 않은 글입니다" : "저장하지 않음") : "글을 버렸습니다"}</span>
-      <Button variant="ghost" size="24" className="touch-hit shrink-0" onClick={editor.draft ? editor.throwAway : editor.takeBack}>
+      <Button variant="ghost" size="24" className="shrink-0" onClick={editor.draft ? editor.throwAway : editor.takeBack}>
         {editor.draft ? "버리기" : "되돌리기"}
       </Button>
     </p>

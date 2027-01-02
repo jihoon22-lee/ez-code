@@ -3,7 +3,6 @@
 import { useEffect, useRef } from "react";
 import { linesLabel } from "../../../lib/review-comments";
 import { isImeEnter, shortcutLabel } from "../../../lib/shortcuts";
-import { cn } from "../../../lib/utils";
 import { closeComment, saveOpenComment, typeComment, useOpenText, type OpenComment } from "../../../store/review-comments";
 import { Button } from "../../../ui/primitives";
 import { GrowingText, sends } from "../../work/GrowingText";
@@ -74,9 +73,9 @@ export function CommentBox({ open, lost, picking = false, onPicking, onDone }: C
         }}
         className="min-h-14 border-border bg-bg px-2.5 py-1.5 leading-relaxed focus:border-accent"
       />
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 touch:gap-y-[12px]">
         {onPicking && (
-          <Button size="24" aria-pressed={picking} title="여러 줄에 걸친 코멘트" className={cn("touch-hit", picking && "border-accent text-accent")} onClick={() => onPicking(!picking)}>
+          <Button size="24" aria-pressed={picking} title="여러 줄에 걸친 코멘트" className="aria-pressed:border-accent aria-pressed:text-accent" onClick={() => onPicking(!picking)}>
             범위
           </Button>
         )}
@@ -85,10 +84,10 @@ export function CommentBox({ open, lost, picking = false, onPicking, onDone }: C
             끝 줄의 번호를 누르세요
           </span>
         )}
-        <Button size="24" variant="ghost" className="touch-hit ml-auto" onClick={cancel}>
+        <Button size="24" variant="ghost" className="ml-auto" onClick={cancel}>
           취소
         </Button>
-        <Button size="24" variant="primary" className="touch-hit" disabled={!text.trim()} title={shortcutLabel("Enter")} onClick={save}>
+        <Button size="24" variant="primary" disabled={!text.trim()} title={shortcutLabel("Enter")} onClick={save}>
           코멘트 저장
         </Button>
       </div>

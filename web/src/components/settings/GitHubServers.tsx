@@ -49,7 +49,7 @@ export function AddGitHubServer({ onAdded }: { onAdded?: (host: string) => void 
             }
           }}
         />
-        <Button variant="primary" className="touch-hit" disabled={saving || !domain.trim()} onClick={() => void add()}>
+        <Button variant="primary" disabled={saving || !domain.trim()} onClick={() => void add()}>
           <Plus size={14} aria-hidden /> {saving ? "등록 중…" : "서버 추가"}
         </Button>
       </div>
@@ -71,7 +71,7 @@ export function GitHubServers() {
         data ? <ul className="divide-y divide-border">{data.map((host) => <ServerRow key={host} host={host} />)}</ul> :
           <Row detail="서버 목록을 읽는 중…" />}
       <div className="space-y-2 px-3.5 py-3">
-        <p className="text-12 text-dim break-keep">GitHub Enterprise를 쓰면 그 웹 도메인을 추가하세요.</p>
+        <p className="text-12 text-dim">GitHub Enterprise를 쓰면 그 웹 도메인을 추가하세요.</p>
         <AddGitHubServer />
       </div>
     </Group>
@@ -106,15 +106,15 @@ function ServerRow({ host }: { host: string }) {
   }
   return (
     <li className="space-y-2 px-3.5 py-3 text-12">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 touch:gap-y-[12px]">
         <span className="min-w-24 flex-1 font-mono text-13 text-text break-all">{host}</span>
         {status !== "confirm" && status !== "removing" && (
           <>
             {host !== PUBLIC_GITHUB &&
-              <Button size="24" variant="ghost" className="touch-hit" aria-label={`${host} 등록 해제`} disabled={busy} onClick={() => { setStatus("confirm"); setError(""); }}>
+              <Button size="24" variant="ghost" aria-label={`${host} 등록 해제`} disabled={busy} onClick={() => { setStatus("confirm"); setError(""); }}>
                 등록 해제…
               </Button>}
-            <Button size="24" className="touch-hit" disabled={busy} onClick={() => void check()} aria-label={`${host} 연결 확인`}>
+            <Button size="24" disabled={busy} onClick={() => void check()} aria-label={`${host} 연결 확인`}>
               {status === "checking" ? "확인 중…" : "연결 확인"}
             </Button>
           </>
@@ -124,10 +124,10 @@ function ServerRow({ host }: { host: string }) {
       {error && <p role="alert" className="text-danger [overflow-wrap:anywhere]">{error}</p>}
       {(status === "confirm" || status === "removing") && (
         <div className="space-y-2 text-dim">
-          <p className="break-keep">{projects ? `프로젝트 ${projects}개의 PR·CI 자동 조회도 꺼집니다. ` : ""}복제한 파일과 작업 링크, gh 로그인은 유지됩니다.</p>
+          <p>{projects ? `프로젝트 ${projects}개의 PR·CI 자동 조회도 꺼집니다. ` : ""}복제한 파일과 작업 링크, gh 로그인은 유지됩니다.</p>
           <div className="flex justify-end gap-3">
-            <Button size="24" variant="ghost" className="touch-hit" disabled={busy} onClick={() => setStatus("idle")}>취소</Button>
-            <Button size="24" variant="danger" className="touch-hit" disabled={busy} onClick={() => void remove()}>등록 해제</Button>
+            <Button size="24" variant="ghost" disabled={busy} onClick={() => setStatus("idle")}>취소</Button>
+            <Button size="24" variant="danger" disabled={busy} onClick={() => void remove()}>등록 해제</Button>
           </div>
         </div>
       )}

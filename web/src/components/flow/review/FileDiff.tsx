@@ -13,7 +13,7 @@ import { CommentBox } from "./CommentBox";
 import { CommentCard } from "./CommentCard";
 import { linesAtFirst, MORE } from "./folding";
 import { HunkView } from "./HunkView";
-import type { HunkAction } from "./hunk-actions";
+import { HUNK_LABEL, hunkLoss, type HunkAction } from "./hunk-actions";
 import { useReview } from "./review-context";
 import { focusLine, useLinePicking } from "./use-line-picking";
 import { useRead } from "../../../lib/use-read";
@@ -60,14 +60,14 @@ export function FileDiff({ path, side, base, revision, split, comments, staging 
             <span className="text-success">+{parsed.added}</span> <span className="text-danger">−{parsed.deleted}</span>
           </span>
         )}
-        <Button size="24" className="touch-hit" aria-label="파일에 코멘트" title="파일 전체에 대한 코멘트" onClick={() => openComment(workspace, { path, from: side })}>
+        <Button size="24" aria-label="파일에 코멘트" title="파일 전체에 대한 코멘트" onClick={() => openComment(workspace, { path, from: side })}>
           <MessageSquarePlus size={12} /> <span className="hidden @md/diff:inline">파일에 코멘트</span>
         </Button>
       </div>
       {error !== undefined && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-13 text-danger">
           <span className="min-w-0">{data ? "새로 읽지 못했습니다. 아래 내용은 이전 상태일 수 있습니다." : `Diff를 읽지 못했습니다. ${refusalText(error)}`}</span>
-          <Button size="24" className="touch-hit" disabled={loading} onClick={again}>
+          <Button size="24" disabled={loading} onClick={again}>
             다시 시도
           </Button>
         </div>
@@ -194,8 +194,8 @@ function Commented({ path, side, split, hunks, diff, comments, staging }: Pick<F
       <ConfirmDialog
         open={discard?.open ?? false}
         onOpenChange={(next) => setDiscard((d) => d && { ...d, open: next })}
-        title="Hunk 변경 되돌리기"
-        description={discard ? `${path}의 ${discard.hunk.header} 구간에서 스테이징되지 않은 변경(+${discard.hunk.added} −${discard.hunk.deleted})을 버립니다. 이 작업은 취소할 수 없습니다.` : ""}
+        title={HUNK_LABEL.discard}
+        description={discard ? hunkLoss(path, discard.hunk) : ""}
         confirmLabel="되돌리기"
         danger
         onConfirm={async () => {

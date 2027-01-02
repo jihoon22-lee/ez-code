@@ -6,6 +6,7 @@ import {
   daemonNow,
   filterEvents,
   levelLabel,
+  levelTone,
   lifecycleLabel,
   queueCounts,
   roleLabel,
@@ -22,7 +23,8 @@ import {
   type LevelFilter,
 } from "../../lib/diagnostics";
 import { hasNativeEventCounts, hasStoreStatus } from "../../lib/diagnostics-features";
-import { distributionNotice, noticeToneClass } from "../../lib/provider-distribution";
+import { distributionNotice } from "../../lib/provider-distribution";
+import { lifecycleTone } from "../../lib/provider-lifecycle";
 import type { Provider } from "../../lib/types";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
@@ -30,9 +32,10 @@ import { useUI } from "../../store/ui-store";
 import { Badge, Button, EmptyState, IconButton } from "../../ui/primitives";
 import { useElementWidth } from "../../ui/charts/use-width";
 import { useIsDesktop } from "../../ui/use-is-desktop";
+import { LINK } from "../../ui/link";
 import { useKeptScroll } from "../use-kept-scroll";
 import { Segmented } from "../usage/controls";
-import { Field, Section, toneOfLevel, toneOfLifecycle, Until, When } from "./parts";
+import { Field, Section, Until, When } from "./parts";
 import { NativeEventsSection } from "./NativeEventsSection";
 import { StoreSection } from "./StoreSection";
 import { diagnosticsLoader, useDiagnostics, useNow } from "./use-diagnostics";
@@ -180,7 +183,7 @@ function Tile({
   className?: string;
 }) {
   return (
-    <div className={cn("min-w-0 rounded-lg border border-border bg-panel2/40 px-3 py-2.5", className)}>
+    <div className={cn("min-w-0", className)}>
       <div className="flex items-center justify-between gap-2">
         <span className="text-12 text-dim">{label}</span>
         {badge}
@@ -214,7 +217,7 @@ function SummarySection({ data, now }: { data: Diagnostics; now: number }) {
     <Section title="상태 요약">
       {/* Columns follow the card's own width: the sidebars change the room. */}
       <div className="@container">
-        <div className="grid grid-cols-2 gap-2 sm:gap-3 @min-[640px]:grid-cols-4 @min-[1000px]:grid-cols-7">
+        <div className="grid grid-cols-2 gap-x-6 gap-y-4 @min-[640px]:grid-cols-4 @min-[1000px]:grid-cols-7">
           <Tile
             label="Daemon"
             className="col-span-2"
@@ -223,7 +226,7 @@ function SummarySection({ data, now }: { data: Diagnostics; now: number }) {
             badge={
               daemon?.isolated ? (
                 <span title="기본 운영 경로가 아닌 별도 인스턴스 루트에서 실행 중입니다.">
-                  <Badge className="text-cyan border-cyan/35 bg-cyan/10">격리 인스턴스</Badge>
+                  <Badge>격리 인스턴스</Badge>
                 </span>
               ) : undefined
             }
@@ -258,7 +261,7 @@ function SummarySection({ data, now }: { data: Diagnostics; now: number }) {
       </div>
       {data.supervisor && <SupervisorLine report={data.supervisor} now={now} />}
       {unreadable > 0 && (
-        <p className="mt-3 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-12 text-warning">
+        <p className="mt-3 text-12 text-warning">
           사용량 기록을 읽지 못한 세션이 {count(unreadable)}개 있습니다. 간격을 늘려 계속 다시 읽습니다.
         </p>
       )}
@@ -270,7 +273,7 @@ function SupervisorLine({ report, now }: { report: NonNullable<Diagnostics["supe
   const stale = report.updated ? now - report.updated > SUPERVISOR_STALE_MS : false;
   const roles = report.roles ?? {};
   return (
-    <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-lg border border-border bg-panel2/40 px-3 py-2 text-12">
+    <div className="mt-4 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-border pt-3 text-12">
       <span className="font-medium text-dim">감독자</span>
       <span className="text-text">Daemon {supervisorNote(roles.daemon, report.roleCodes?.daemon)}</span>
       <span className="text-text">Gateway {supervisorNote(roles.gateway, report.roleCodes?.gateway)}</span>
@@ -342,7 +345,7 @@ function Distribution({
   }
   return (
     <div className={cn("inline-flex flex-wrap items-center gap-1.5", className)}>
-      <Badge className={cn("text-12", noticeToneClass(notice.tone))} title={notice.detail}>
+      <Badge tone={notice.tone} title={notice.detail}>
         {notice.label}
       </Badge>
       {onInspect ? (
@@ -350,7 +353,7 @@ function Distribution({
           type="button"
           onClick={() => onInspect(provider)}
           aria-label={`${provider.id} 호환성 상세 보기`}
-          className="inline-flex items-center gap-0.5 text-12 text-accent hover:underline cursor-pointer tabular-nums"
+          className={LINK}
         >
           <span>{notice.summary || "상세"}</span>
           <ChevronRight size={11} />
@@ -366,7 +369,7 @@ function Distribution({
 function Id({ id, what, onOpen, className }: { id: string; what: string; onOpen?: () => void; className?: string }) {
   if (!onOpen) return <span className={cn("font-mono break-all", className)} title={what}>{id}</span>;
   return (
-    <button type="button" title={`${what} 열기`} onClick={onOpen} className="min-h-24px cursor-pointer text-left font-mono text-accent break-all hover:underline">
+    <button type="button" title={`${what} 열기`} onClick={onOpen} className="touch-hit min-h-24px min-w-24px cursor-pointer text-left font-mono text-accent break-all hover:underline">
       {id}
     </button>
   );
@@ -456,7 +459,7 @@ function ProviderTable({
                 <Distribution provider={p} onInspect={onInspect} className="mt-0.5 text-12" />
               </td>
               <td className="py-2 pr-3">
-                <Badge className={toneOfLifecycle(p.lifecycle)}>{lifecycleLabel(p.lifecycle)}</Badge>
+                <Badge tone={lifecycleTone(p.lifecycle)}>{lifecycleLabel(p.lifecycle)}</Badge>
               </td>
               <td className="py-2 pr-3">
                 <HealthDots health={p.health} stopped={p.lifecycle === "stopped"} />
@@ -485,9 +488,9 @@ function ProviderCards({
   onInspect: (provider: DiagnosticsProvider) => void;
 }) {
   return (
-    <ul className="space-y-2">
+    <ul className="divide-y divide-border">
       {providers.map((p) => (
-        <li key={p.id} className="rounded-lg border border-border bg-panel2/40 p-3">
+        <li key={p.id} className="py-3 first:pt-0 last:pb-0">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="text-13 font-medium">
@@ -495,7 +498,7 @@ function ProviderCards({
               </div>
               {p.version && <div className="font-mono text-12 text-faint">{p.version}</div>}
             </div>
-            <Badge className={toneOfLifecycle(p.lifecycle)}>{lifecycleLabel(p.lifecycle)}</Badge>
+            <Badge tone={lifecycleTone(p.lifecycle)}>{lifecycleLabel(p.lifecycle)}</Badge>
           </div>
           <div className="mt-2">
             <HealthDots health={p.health} stopped={p.lifecycle === "stopped"} />
@@ -549,8 +552,8 @@ function EventsSection({ events, now, className }: { events: DiagnosticsEvent[];
 function EventRow({ event, now }: { event: DiagnosticsEvent; now: number }) {
   return (
     <li className="py-2.5 first:pt-0 last:pb-0">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-12">
-        <Badge className={toneOfLevel(event.level)}>{levelLabel(event.level)}</Badge>
+      <div className="flex flex-wrap items-center gap-x-2 touch:gap-x-[12px] gap-y-1 text-12">
+        <Badge tone={levelTone(event.level)}>{levelLabel(event.level)}</Badge>
         <code className="font-mono text-12 text-text break-all">{event.code}</code>
         {event.provider && <ProviderId id={event.provider} className="text-dim" />}
         {event.session && <SessionId id={event.session} className="text-faint" />}

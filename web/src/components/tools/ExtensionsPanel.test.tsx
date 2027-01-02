@@ -272,6 +272,8 @@ it("presents the affected sessions in one removal dialog and asks again only for
   await click("삭제");
   const dialog = get('[role=dialog]');
   expect(dialog.textContent).toContain("이전 세션");
+  // The name the user gave it, not the ID it is stored under.
+  expect(dialog.textContent).toContain("Local Provider를 쓰는 모든 프로젝트");
   expect(writes()).toHaveLength(0);
   await click(button("삭제", dialog));
   expect(document.querySelectorAll('[role=dialog]')).toHaveLength(1);

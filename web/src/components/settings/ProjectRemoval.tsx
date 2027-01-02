@@ -38,7 +38,7 @@ export function ProjectRemoval({ project }: { project: Project }) {
         detail="목록의 이 프로젝트와 여기서 정한 것. 저장소 설정의 신뢰, 다른 프로젝트를 쓰도록 한 허락, 등록한 명령이 들어갑니다."
       />
       <Row detail="실행 중인 세션, 답을 기다리는 요청, 열린 터미널이 있으면 해제하지 않고 이유를 알립니다.">
-        <Button variant="danger" className="touch-hit ml-auto" onClick={() => setAsking(true)}>
+        <Button variant="danger" className="ml-auto" onClick={() => setAsking(true)}>
           <Trash2 size={13} aria-hidden /> 등록 해제
         </Button>
       </Row>

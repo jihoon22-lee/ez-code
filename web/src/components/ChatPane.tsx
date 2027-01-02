@@ -470,7 +470,7 @@ export function ChatPane({
     }, { again: transient }),
     [session.key, scope],
   );
-  useEffect(() => () => surfaceRead.stop(), [surfaceRead]);
+  useEffect(() => surfaceRead.start(), [surfaceRead]);
   const fetchSurfaces = surfaceRead.run;
 
   const fetchCheckpoints = useCallback(async () => {
@@ -1406,7 +1406,7 @@ export function ChatPane({
     <div data-session-key={session.key} className="group/session flex flex-col h-full min-w-0 bg-bg relative">
       <SessionTitleBar session={session} planOpen={progressOpen} left={openTodos} selecting={selecting} conversation={conversation} menuButton={menuButtonRef} />
       {(agents || session.readOnlyReview) && (
-        <div className="h-[32px] max-md:h-[44px] pointer-coarse:h-[44px] pl-4 pr-2 flex items-center gap-2 shrink-0">
+        <div className="h-[32px] touch:h-[44px] pl-4 pr-2 flex items-center gap-2 shrink-0">
           {session.readOnlyReview && <span className="text-12 text-dim shrink-0">읽기 전용 리뷰</span>}
           {agents}
         </div>
@@ -1465,7 +1465,7 @@ export function ChatPane({
                   : `${(searchCursor % searchMatchIndices.length) + 1}/${searchMatchIndices.length}`}
               </span>
             )}
-            <div className="flex shrink-0 items-center gap-0.5 max-md:gap-4 pointer-coarse:gap-4">
+            <div className="flex shrink-0 items-center gap-0.5 touch:gap-4">
               <IconButton size="bar" disabled={searchMatchIndices.length === 0} onClick={() => jumpToSearchMatch(searchCursor - 1)} aria-label="이전 일치 항목">
                 <ChevronUp size={13} />
               </IconButton>
@@ -1479,8 +1479,8 @@ export function ChatPane({
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-12 text-dim">
             <span role="status">{partialSearch ? "불러온 본문에서 검색" : "대화 본문에서 검색"}{olderCursor ? " · 이전 기록 남음" : partialSearch ? " · 일부 내용 미확인" : " · 처음까지 확인"}</span>
-            <label className="inline-flex items-center gap-1">
-              <input type="checkbox" checked={searchTools} onChange={(e) => { setSearchTools(e.target.checked); setSearchCursor(0); }} />
+            <label className="inline-flex touch:min-h-[44px] cursor-pointer items-center gap-1.5">
+              <input type="checkbox" className="accent-accent" checked={searchTools} onChange={(e) => { setSearchTools(e.target.checked); setSearchCursor(0); }} />
               도구 입력·출력 포함
             </label>
             {olderCursor && (
@@ -1513,13 +1513,9 @@ export function ChatPane({
             <div data-history-refresh-error className="mb-3 flex items-center justify-center gap-1.5 text-12 text-danger">
               <AlertTriangle size={12} className="shrink-0" />
               <span>새로 고침 실패</span>
-              <button
-                type="button"
-                onClick={requestHistory}
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-text hover:bg-panel2 cursor-pointer"
-              >
+              <Button size="24" variant="ghost" onClick={requestHistory}>
                 <RotateCcw size={11} /> 다시 시도
-              </button>
+              </Button>
             </div>
           )}
           {restoreFailure && (
@@ -1534,7 +1530,7 @@ export function ChatPane({
                 <div className="mt-0.5 break-words text-dim">{restoreFailure.message}</div>
               </div>
               {restoreFailure.undo && (
-                <Button size="24" variant="secondary" className="touch-hit" disabled={undoingRestore || running} onClick={() => void undoMixedRestore()}>
+                <Button size="24" variant="secondary" disabled={undoingRestore || running} onClick={() => void undoMixedRestore()}>
                   <RotateCcw size={12} /> {undoingRestore ? "되돌리는 중…" : RESTORE_TEXT.undo}
                 </Button>
               )}
@@ -1548,7 +1544,7 @@ export function ChatPane({
             >
               <CloudOff size={12} className="shrink-0" />
               <span>Provider 오프라인 — 마지막으로 불러온 대화</span>
-              <Button size="24" variant="ghost" className="touch-hit" onClick={() => useUI.getState().openProviders(session.provider)}>
+              <Button size="24" variant="ghost" onClick={() => useUI.getState().openProviders(session.provider)}>
                 Provider 관리
               </Button>
             </div>
@@ -1561,7 +1557,7 @@ export function ChatPane({
                   이전 메시지를 불러오지 못했습니다 · {olderError}
                 </span>
               )}
-              <Button size="24" variant="ghost" className="touch-hit" disabled={loadingOlder} onClick={() => void loadOlder()}>
+              <Button size="24" variant="ghost" disabled={loadingOlder} onClick={() => void loadOlder()}>
                 {loadingOlder ? "불러오는 중…" : olderError ? "다시 시도" : "이전 메시지 불러오기"}
               </Button>
             </div>
@@ -1580,13 +1576,13 @@ export function ChatPane({
                 {offlineHistory ? "Provider 오프라인 — 대화를 불러올 수 없습니다" : "대화를 불러오지 못했습니다"}
               </div>
               {!offlineHistory && <p className="text-13 text-dim max-w-sm [overflow-wrap:anywhere]">{historyError}</p>}
-              <div className="flex flex-wrap justify-center gap-2">
+              <div className="flex flex-wrap justify-center gap-2 touch:gap-y-[12px]">
                 {offlineHistory && (
-                  <Button className="touch-hit" onClick={() => useUI.getState().openProviders(session.provider)}>
+                  <Button onClick={() => useUI.getState().openProviders(session.provider)}>
                     Provider 관리
                   </Button>
                 )}
-                <Button variant={offlineHistory ? "ghost" : "secondary"} className="touch-hit" onClick={requestHistory}>
+                <Button variant={offlineHistory ? "ghost" : "secondary"} onClick={requestHistory}>
                   <RotateCcw size={12} /> 다시 시도
                 </Button>
               </div>
@@ -1613,7 +1609,7 @@ export function ChatPane({
                       const ui = useUI.getState();
                       ui.setDraft(session.key, mergeDraft(ui.drafts[session.key] ?? "", prompt));
                     }}
-                    className="min-h-[32px] pointer-coarse:min-h-[44px] px-3 rounded-md bg-panel2 hover:bg-panel3 text-13 text-dim hover:text-text cursor-pointer transition-colors"
+                    className="min-h-32px touch:min-h-[44px] px-3 rounded-md bg-panel2 hover:bg-panel3 text-13 text-dim hover:text-text cursor-pointer transition-colors"
                   >
                     {prompt}
                   </button>

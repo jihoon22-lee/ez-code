@@ -10,7 +10,7 @@ import {
 import type { UsageSummary } from "../../lib/usage-api";
 import { bucketLabel, change, daysBetween, modelLabel, previousComparable, shortModel } from "../../lib/usage-model";
 import { cn } from "../../lib/utils";
-import { SEGMENT } from "./segment";
+import { segment, SEGMENTS } from "../../ui/segment";
 
 type CompareBy = "model" | "provider" | "provider_model";
 type TrendMetric = "tokPerSec" | "ttft";
@@ -27,7 +27,7 @@ function ToggleGroup<T extends string>({
   options: { id: T; label: string }[];
 }) {
   return (
-    <div role="group" aria-label={label} className="inline-flex shrink-0 items-center rounded-lg border border-border bg-bg p-[3px]">
+    <div role="group" aria-label={label} className={cn(SEGMENTS, "shrink-0")}>
       {options.map((opt) => {
         const active = opt.id === value;
         return (
@@ -36,10 +36,7 @@ function ToggleGroup<T extends string>({
             type="button"
             aria-pressed={active}
             onClick={() => onChange(opt.id)}
-            className={cn(
-              SEGMENT,
-              active ? "bg-panel2 text-text shadow-xs ring-1 ring-border2" : "text-dim hover:text-text",
-            )}
+            className={segment(active)}
           >
             {opt.label}
           </button>
@@ -138,7 +135,7 @@ function TrendBars({
           {active && active.turns > 0 ? <span className="text-faint"> · {active.turns}턴</span> : null}
         </span>
       </div>
-      <div className="flex h-[132px] items-end gap-1 rounded-lg bg-panel2/40 border border-border/60 px-2 pt-3 pb-1.5">
+      <div className="flex h-[132px] items-end gap-1 border-b border-border pt-3">
         {points.map((pt, idx) => {
           const pct = pt.value !== null && maxVal > 0 ? Math.max(6, Math.round((pt.value / maxVal) * 100)) : 0;
           const isSelected = hovered === idx;
