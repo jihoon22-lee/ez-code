@@ -278,7 +278,7 @@ export function McpServerDialog({
             </Button>
           </div>
           {test && (
-            <div className="border-t border-border px-3 py-2.5">
+            <div data-mcp-test={test.ok ? "ok" : "failed"} className="border-t border-border px-3 py-2.5">
               {test.ok ? (
                 <div className="space-y-2">
                   <p className="text-12 text-success">

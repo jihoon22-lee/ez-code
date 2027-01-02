@@ -149,7 +149,7 @@ test("확장 탭에서 MCP 서버와 스킬을 추가·확인·삭제하고 외�
   await expect(keyedDialog.getByText("•••는 저장된 값입니다")).toBeVisible();
   await expect(page.getByText("ui-url-secret")).toHaveCount(0);
   await keyedDialog.getByRole("button", { name: "테스트" }).click();
-  const testFailure = keyedDialog.locator("section[aria-live] p.text-danger");
+  const testFailure = keyedDialog.locator('[data-mcp-test="failed"]');
   await expect(testFailure).toBeVisible({ timeout: 20000 });
   await expect(testFailure).not.toContainText("ui-url-secret");
   await expect(testFailure).not.toContainText("ui-header-secret");

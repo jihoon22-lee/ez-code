@@ -435,7 +435,7 @@ test.describe("푸시 알림", () => {
 
     // One column: nothing wider than the screen, neither the page nor what scrolls in it.
     const overflow = await section.evaluate((node) => {
-      const pane = node.closest(".overflow-y-auto") as HTMLElement;
+      const pane = node.closest("[data-settings]") as HTMLElement;
       return { page: document.documentElement.scrollWidth - window.innerWidth, pane: pane.scrollWidth - pane.clientWidth };
     });
     expect(overflow.page).toBeLessThanOrEqual(0);
