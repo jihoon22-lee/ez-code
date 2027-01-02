@@ -921,8 +921,8 @@ for (const scheme of schemes)
     }
   });
 
-// Evidence the first review asked for: a disabled 등록 해제 with its reason, a
-// menu of an untitled session, and a very long header.
+// Evidence the first review asked for: what holds a 등록 해제 back, a menu of an
+// untitled session, and a very long header.
 for (const scheme of schemes)
   test(`등록 해제가 막힌 이유, 제목 없는 세션과 긴 제목의 메뉴 머리글${scheme === "light" ? " (밝은 테마)" : ""}`, async ({ page }) => {
     test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
@@ -962,30 +962,35 @@ for (const scheme of schemes)
     await s.shot("menu-untitled-session");
     await page.keyboard.press("Escape");
 
-    // A running session blocks 등록 해제 and says why.
+    // While a session runs, 등록 해제 says so and frees itself when the run is over.
+    const dialog = page.getByRole("dialog", { name: "프로젝트 등록 해제" });
+    const takeOff = dialog.getByRole("button", { name: "등록 해제", exact: true });
     controlModel("hold");
     try {
       const sent = await page.request.post(s.base + `/api/sessions/${encodeURIComponent(a)}/prompt`, { headers: { Origin: s.base }, data: { text: "오래 걸리는 요청" } });
       expect(sent.ok()).toBeTruthy();
       await expect.poll(async () => (await s.state()).sessions.find((x) => x.key === a)?.status, { timeout: 30000 }).toBe("running");
-      // The sidebar learns of the run from the event stream a moment after the Daemon does.
-      const unregister = menu().getByRole("menuitem", { name: /등록 해제/ });
+      // The session's own entries say what they cannot do. The sidebar learns of the run from the event stream a moment
+      // after the Daemon does.
       await expect(async () => {
-        await sidebar.getByRole("button", { name: /Atlas API/ }).last().click({ button: "right" });
-        await expect(unregister).toHaveAttribute("aria-disabled", "true", { timeout: 1500 });
+        if (await menu().count()) await page.keyboard.press("Escape");
+        await row(a).click({ button: "right", position: { x: 60, y: 8 } });
+        await expect(menu().getByRole("menuitem", { name: "세션 분기" })).toContainText("분기할 수 없습니다", { timeout: 1500 });
       }).toPass({ timeout: 20000 });
-      await expect(unregister).toContainText("실행 중인 세션이 1개 있습니다");
-      await s.shot("project-menu-unregister-blocked");
       await page.keyboard.press("Escape");
-      // While it runs, the session's own entries say what they cannot do.
-      await row(a).click({ button: "right", position: { x: 60, y: 8 } });
-      await expect(menu().getByRole("menuitem", { name: "세션 분기" })).toContainText("분기할 수 없습니다");
-      await page.keyboard.press("Escape");
+      await sidebar.getByRole("button", { name: /Atlas API/ }).last().click({ button: "right" });
+      await menu().getByRole("menuitem", { name: "등록 해제" }).click();
+      await expect(dialog.getByRole("listitem").filter({ hasText: "라우트 검토" })).toContainText("실행 중", { timeout: 20000 });
+      await expect(takeOff).toBeDisabled();
+      await s.shot("project-unregister-blocked");
     } finally {
       controlModel("release");
       // The project can only be unregistered once its run has ended.
       await expect.poll(async () => (await s.state()).sessions.find((x) => x.key === a)?.status, { timeout: 30000 }).not.toBe("running");
     }
+    await expect(takeOff).toBeEnabled({ timeout: 20000 });
+    await dialog.getByRole("button", { name: "취소", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
   });
 
 test("Git 패널이 다른 작업 경로를 보였다 돌아와도 진행 중인 Push와 커밋을 진행 중으로 보이고, 끝나면 상태를 다시 읽는다", async ({ page }) => {

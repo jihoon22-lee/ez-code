@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -67,7 +68,7 @@ func TestImportedWorkspaceSelectionsPersistAndUnlink(t *testing.T) {
 		paths:    map[string]importLocalPath{path: {info: importPathInfo(path)}},
 		sessions: map[string][]obj{path: {{"id": "ses_selected", "title": "selected"}}},
 	}
-	result, err := s.applyImport(p, selection, false)
+	result, err := s.applyImport(p, selection, trusts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +78,7 @@ func TestImportedWorkspaceSelectionsPersistAndUnlink(t *testing.T) {
 		s.importAllows(ws.ID, "v1", "ses_selected") {
 		t.Fatal("import applied beyond the exact provider and session")
 	}
-	result, err = s.applyImport(p, selection, false)
+	result, err = s.applyImport(p, selection, trusts{})
 	if err != nil || !slices.Equal(result["sessions"].([]string), []string{"v2~ses_selected"}) {
 		t.Fatalf("repeat import failed: %+v %v", result, err)
 	}
@@ -145,18 +146,35 @@ func TestImportRejectsReplacedDirectoryAndPreservesExistingWorkspacePolicy(t *te
 	if err := os.Mkdir(replaced, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.applyImport(p, selected, false); err != errImportPath {
+	if _, err := s.applyImport(p, selected, trusts{}); err != errImportPath {
 		t.Fatalf("replaced directory accepted: %v", err)
 	}
 	if len(s.sessions) != 0 {
 		t.Fatal("failed batch indexed a session")
 	}
 	selected.dirs = []string{original}
-	if _, err := s.applyImport(p, selected, false); err != nil {
+	if _, err := s.applyImport(p, selected, trusts{}); err != nil {
 		t.Fatal(err)
 	}
 	workspace := existing.Workspaces[0].ID
 	if !s.importAllows(workspace, "v2", "ses_other") || !s.importAllows(workspace, "v1", "ses_other") {
 		t.Fatal("import narrowed an existing unrestricted workspace's policy")
 	}
+}
+
+// Only OpenCode tells of its sessions across folders, so the web offers it
+// alone for an import (AddProjectModal.tsx). The others are asked about one
+// folder at a time: their conversations are listed once it is registered.
+func TestOtherAgentsTellNothingAcrossFolders(t *testing.T) {
+	plain := newAntigravity(t)
+	plain.launch()
+	claude := newScriptedClaude(t)
+	claude.start()
+	for _, p := range []*Provider{plain.p, claude.state.providers["claude"]} {
+		if items, _, err := p.importPage(t.Context(), "", ""); err == nil {
+			t.Errorf("%s tells of %d sessions without a folder: the web can offer it for an import", p.Protocol, len(items))
+		}
+	}
+	codex := newCodexPeer(t, func(string, obj) (any, *codexError) { return obj{}, nil })
+	codex.call("GET", "session?limit=50", nil, http.StatusBadRequest)
 }

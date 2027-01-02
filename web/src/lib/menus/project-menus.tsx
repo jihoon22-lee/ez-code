@@ -2,28 +2,9 @@
 
 import { ChevronsDownUp, ChevronsUpDown, Copy, FileCode2, FolderGit2, FolderTree, GitBranch, Plus, Settings2, Star, StarOff, Terminal, Unplug } from "lucide-react";
 import type { MenuNode } from "../../ui/menu-model";
-import type { Project, Provider, Session, Workspace } from "../types";
-import { isRunningStatus, pendingOf } from "../utils";
+import type { Project, Workspace } from "../types";
 
 const ICON = 13;
-
-/**
- * Why a project cannot be unregistered right now, from what the browser
- * knows. The Daemon still has the last word (it also counts open terminals)
- * and its reason is shown when it refuses.
- */
-export function unregisterBlock(project: Project, sessions: Session[], providers: Provider[] = []): string | undefined {
-  // The Daemon refuses while any Provider's state cannot be read.
-  const unready = providers.find((p) => p.lifecycle !== "running" || !p.health?.api);
-  if (unready) return `${unready.name}의 실행 상태를 확인할 수 없습니다`;
-  const own = sessions.filter((s) => s.project === project.id);
-  const running = own.filter((s) => isRunningStatus(s.status)).length;
-  if (running > 0) return `실행 중인 세션이 ${running}개 있습니다`;
-  const pending = own.reduce((n, s) => n + pendingOf(s), 0);
-  if (pending > 0) return `응답을 기다리는 요청이 ${pending}건 있습니다`;
-  if (own.some((s) => !s.attention.known)) return "응답이 필요한 요청이 있는지 확인할 수 없습니다";
-  return undefined;
-}
 
 export interface ProjectMenuState {
   project: Project;
@@ -32,7 +13,6 @@ export interface ProjectMenuState {
   /** Every project id in the sidebar and how many are folded. */
   projectCount: number;
   collapsedCount: number;
-  unregisterBlock?: string;
 }
 
 export interface ProjectMenuActions {
@@ -74,15 +54,8 @@ export function buildProjectMenu(s: ProjectMenuState, a: ProjectMenuActions): Me
     { id: "copy-path", label: "경로 복사", icon: <Copy size={ICON} />, onSelect: a.copyPath },
     { id: "settings", label: "프로젝트 설정", icon: <Settings2 size={ICON} />, onSelect: a.settings },
     "separator",
-    {
-      id: "unregister",
-      label: "등록 해제",
-      icon: <Unplug size={ICON} />,
-      danger: true,
-      disabled: Boolean(s.unregisterBlock),
-      reason: s.unregisterBlock,
-      onSelect: a.unregister,
-    },
+    // What is in its way, if anything, is told where it is asked about.
+    { id: "unregister", label: "등록 해제", icon: <Unplug size={ICON} />, danger: true, onSelect: a.unregister },
   ];
 }
 

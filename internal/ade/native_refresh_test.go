@@ -61,7 +61,7 @@ func TestWorkspaceRefreshKeepsNewerNativeEvents(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := make(chan error, 1)
-			go func() { done <- s.reconcileProject(ctx, p) }()
+			go func() { done <- s.refreshScope(ctx, p) }()
 			waitForRefresh(t, started)
 			if remove {
 				s.nativeEvent(ctx, p, obj{"type": "session.deleted", "data": obj{"info": session}})
@@ -108,17 +108,15 @@ func TestAListThatStillNamesAnEndedRun(t *testing.T) {
 	for _, test := range []struct {
 		what   string
 		before func()
-		strict bool
 		want   string
 	}{
-		{"just after the end", func() {}, false, "succeeded"},
-		{"before a Project is unregistered, where only the list counts", func() {}, true, "running"},
-		{"long after the end", func() { s.progress["v2~ses_one"].over -= progressListLag }, false, "running"},
-		{"after a gap in the stream", func() { s.streamConnected(p) }, false, "running"},
-		{"when it was not listed for a while", func() { s.removeSession("v2~ses_one") }, false, "running"},
+		{"just after the end", func() {}, "succeeded"},
+		{"long after the end", func() { s.progress["v2~ses_one"].over -= progressListLag }, "running"},
+		{"after a gap in the stream", func() { s.streamConnected(p) }, "running"},
+		{"when it was not listed for a while", func() { s.removeSession("v2~ses_one") }, "running"},
 		{"in the next run", func() {
 			s.nativeEvent(t.Context(), bound, obj{"type": "session.execution.started", "data": obj{"sessionID": "ses_one"}})
-		}, false, "running"},
+		}, "running"},
 	} {
 		for _, typ := range []string{"started", "succeeded"} {
 			s.nativeEvent(t.Context(), bound, obj{"type": "session.execution." + typ, "data": obj{"sessionID": "ses_one"}})
@@ -127,7 +125,7 @@ func TestAListThatStillNamesAnEndedRun(t *testing.T) {
 			t.Fatalf("%s: the run did not end: %s", test.what, status())
 		}
 		test.before()
-		if err := s.refreshScope(t.Context(), bound, test.strict); err != nil {
+		if err := s.refreshScope(t.Context(), bound); err != nil {
 			t.Fatalf("%s: %v", test.what, err)
 		}
 		if status() != test.want {
@@ -189,7 +187,7 @@ func TestAnAgentThatEndsWhileItIsListedFirst(t *testing.T) {
 				}
 			}
 			for more, scope := 1, bound; more >= 0; more-- {
-				if err := s.refreshScope(t.Context(), scope, false); err != nil {
+				if err := s.refreshScope(t.Context(), scope); err != nil {
 					t.Fatal(err)
 				}
 				row := s.sessions["v2~ses_child"]
@@ -209,7 +207,7 @@ func TestAnAgentThatEndsWhileItIsListedFirst(t *testing.T) {
 			// more than what the one above knows.
 			s.nativeEvent(t.Context(), bound, obj{"type": "session.execution.started", "data": obj{"sessionID": "ses_child"}})
 			job("completed")
-			if err := s.refreshScope(t.Context(), bound, false); err != nil {
+			if err := s.refreshScope(t.Context(), bound); err != nil {
 				t.Fatal(err)
 			}
 			if row := s.sessions["v2~ses_child"]; row.Status != "running" {
@@ -264,7 +262,7 @@ func TestASessionThatChangesWhileItIsListedFirst(t *testing.T) {
 					}
 				}
 			}
-			if err := s.refreshScope(t.Context(), bound, false); err != nil {
+			if err := s.refreshScope(t.Context(), bound); err != nil {
 				t.Fatal(err)
 			}
 			row, listed := s.sessions["v2~ses_new"]
@@ -279,7 +277,7 @@ func TestASessionThatChangesWhileItIsListedFirst(t *testing.T) {
 			}
 
 			while, asks = func() {}, []obj{{"id": "per_one", "sessionID": "ses_new", "action": "bash", "resources": []string{"ls"}}}
-			if err := s.refreshScope(t.Context(), bound, false); err != nil {
+			if err := s.refreshScope(t.Context(), bound); err != nil {
 				t.Fatal(err)
 			}
 			if row = s.sessions["v2~ses_new"]; !row.Attention.Known || row.Attention.Permissions != 1 || len(s.inbox) != 1 {
@@ -501,9 +499,7 @@ func TestBackgroundRefreshPreservesSessionsOfUnavailableWorkspace(t *testing.T) 
 			s.projects["project"] = Project{ID: "project", Directory: dir, Workspaces: []Workspace{ws}}
 			p := (&Provider{Config: Config{ID: "v2", Protocol: "v2"}}).inWorkspace("project", ws)
 			s.save(p, obj{"id": "ses_one", "title": "Cached", "location": obj{"directory": dir}}, "idle", nil)
-			var calls atomic.Int32
 			native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
 				switch r.URL.Path {
 				case "/api/session":
 					if mode == "replaced-during-list" {
@@ -531,16 +527,51 @@ func TestBackgroundRefreshPreservesSessionsOfUnavailableWorkspace(t *testing.T) 
 				}
 			}
 			for _, scope := range s.pollScopes(p, nil, 0) {
-				if err := s.reconcileProject(context.Background(), scope); err != nil {
+				if err := s.refreshScope(context.Background(), scope); err != nil {
 					t.Fatal(err)
 				}
 			}
-			_, cached := s.sessions["v2~ses_one"]
-			if cached != (mode != "present") || mode == "missing" && calls.Load() != 0 {
-				t.Fatalf("cached session present=%t Native GETs=%d", cached, calls.Load())
+			if _, cached := s.sessions["v2~ses_one"]; cached != (mode != "present") {
+				t.Fatalf("cached session present=%t", cached)
 			}
 		})
 	}
+}
+
+// The user can delete the folder an agent works in, and so can the agent. Its
+// session goes on, asks and ends like any other.
+func TestASessionOutlivesItsFolder(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "project")
+	s := newState()
+	ws := Workspace{ID: "ws", Directory: dir}
+	s.projects["project"] = Project{ID: "project", Directory: dir, Workspaces: []Workspace{ws}}
+	said := &saidNative{answers: map[string]any{}}
+	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { said.answer(w, r) }))
+	defer native.Close()
+	p := (&Provider{Config: Config{ID: "v2", Protocol: "v2"}, address: native.URL, client: native.Client()}).inWorkspace("project", ws)
+	session := saidSession("ses_one", "폴더 정리", dir)
+	s.save(p, session, "running", nil)
+	expect := func(when, status string, attention Attention) {
+		t.Helper()
+		if err := s.refreshScope(t.Context(), p); err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		if got := s.sessions["v2~ses_one"]; got.Status != status || got.Attention != attention {
+			t.Errorf("%s: %q %+v, want %q %+v", when, got.Status, got.Attention, status, attention)
+		}
+	}
+
+	said.sessions(session)
+	said.say("/api/session/active", obj{"ses_one": obj{"type": "running"}})
+	said.say("/api/permission/request", []obj{{"id": "per_0000000000000000000000001", "sessionID": "ses_one", "action": "shell", "resources": []string{"git status"}}})
+	expect("while it waits for the user", "running", Attention{Permissions: 1, Known: true})
+
+	// The Provider was started again: it does not know the folder any more.
+	gone := saidRefusal{http.StatusNotFound, obj{"_tag": "LocationNotFoundError", "message": "Location not found: " + dir}}
+	said.say("/api/permission/request", gone)
+	said.say("/api/form", gone)
+	said.say("/api/session/active", obj{})
+	expect("after a restart", "idle", Attention{Known: true})
 }
 
 // Browsers take "resync" to mean the state is canonical again and stop

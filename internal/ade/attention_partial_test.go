@@ -52,14 +52,14 @@ func TestOneUnreadableRequestHidesNoOther(t *testing.T) {
 	f.native.mu.Lock()
 	f.native.requests = []obj{{"id": "..", "sessionID": "ses_1"}, good, {"id": "per_2"}, good}
 	f.native.mu.Unlock()
-	if err := f.s.refreshScope(t.Context(), scope, false); err != nil {
+	if err := f.s.refreshScope(t.Context(), scope); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.waiting(); !slices.Equal(got, []string{"per_1"}) {
 		t.Fatalf("shown: %v", got)
 	}
-	if err := f.s.refreshScope(t.Context(), scope, true); err == nil {
-		t.Error("a Project is unregistered although a request could not be read")
+	if work, err := f.s.sessionsAtWork(t.Context(), scope); err == nil {
+		t.Errorf("what waits counts as known although a request could not be read: %+v", work)
 	}
 	if _, known := scope.pending(t.Context()); known {
 		t.Error("the requests count as known")
@@ -84,7 +84,7 @@ func TestRequestsArriveWhileTheSessionsCannotBeListed(t *testing.T) {
 		f.native.requests = []obj{{"id": "per_1", "sessionID": "ses_1", "action": "bash", "resources": []any{"ls"}}, {"id": "per_2", "sessionID": "ses_unknown", "action": "bash", "resources": []any{"ls"}}}
 		f.native.mu.Unlock()
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		if err := f.s.refreshScope(ctx, scope, false); err == nil {
+		if err := f.s.refreshScope(ctx, scope); err == nil {
 			t.Error("the failure is not reported")
 		}
 		f.s.mu.Lock()
@@ -96,7 +96,7 @@ func TestRequestsArriveWhileTheSessionsCannotBeListed(t *testing.T) {
 		f.native.mu.Lock()
 		f.native.requests = nil
 		f.native.mu.Unlock()
-		_ = f.s.refreshScope(ctx, scope, false)
+		_ = f.s.refreshScope(ctx, scope)
 		if got := f.waiting(); len(got) != 0 {
 			t.Errorf("%s fails: still shown %v", path, got)
 		}

@@ -611,6 +611,39 @@ export interface SavedAnswers {
   unread: string[];
 }
 
+/**
+ * removalBlock holds the removal back. Only a person can end it: it is their
+ * run to stop or their question to answer, or nobody can say what runs.
+ */
+export interface RemovalBlock {
+  kind: "session" | "command" | "worktree" | "trust" | "provider" | "unread";
+  title: string;
+  reason: string;
+  /** Where it can be ended. */
+  session?: string;
+  provider?: string;
+  workspace?: string;
+}
+
+/**
+ * removalClear goes with the registration: what waits to run is dropped, and
+ * what is open is closed.
+ */
+export interface RemovalClear {
+  id: string;
+  kind: "schedule" | "prompt" | "terminal" | "run";
+  title?: string;
+  workspace?: string;
+}
+
+/** projectRemoval is what stands between a registration and its end. */
+export interface ProjectRemoval {
+  blocks: RemovalBlock[];
+  clears: RemovalClear[];
+  /** Grants counts the consents to use other Projects that end with it. */
+  grants: number;
+}
+
 /** attentionCall is the use of a tool that a request is about. */
 export interface AttentionCall {
   tool: string;

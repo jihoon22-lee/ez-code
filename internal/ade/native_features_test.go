@@ -1118,12 +1118,12 @@ func TestUnregisterWaitsForRunningCommands(t *testing.T) {
 		want         int
 		message      string
 	}{
-		{"session's background command", "running", "native-id", "", http.StatusConflict, "Existing conversation (명령 실행 중)"},
-		{"command without a session", "running", "", ".", http.StatusConflict, "명령 실행 중: sleep 45; echo bg-done"},
-		{"command without a session in a subdirectory", "running", "", "src/app", http.StatusConflict, "명령 실행 중: sleep 45; echo bg-done"},
+		{"session's background command", "running", "native-id", "", http.StatusConflict, "Existing conversation (명령 1개 실행 중)"},
+		{"command without a session", "running", "", ".", http.StatusConflict, "sleep 45; echo bg-done (명령 실행 중)"},
+		{"command without a session in a subdirectory", "running", "", "src/app", http.StatusConflict, "sleep 45; echo bg-done (명령 실행 중)"},
 		{"command of another folder", "running", "", "/elsewhere", http.StatusNoContent, ""},
 		{"command of a session not listed here, elsewhere", "running", "ses_other", "/elsewhere", http.StatusNoContent, ""},
-		{"shell list unavailable", "unavailable", "native-id", "", http.StatusConflict, "실행 상태를 확인한 후 다시 시도하세요."},
+		{"shell list unavailable", "unavailable", "native-id", "", http.StatusConflict, "Isolated provider (실행 상태를 확인하지 못했습니다)"},
 		{"finished command", "exited", "native-id", "", http.StatusNoContent, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1180,6 +1180,9 @@ func TestUnregisterWaitsForRunningCommands(t *testing.T) {
 			state.providers[p.ID] = p
 			state.health[p.ID] = Health{Process: true, API: true, Stream: true}
 			state.controls = map[string]*providerControl{p.ID: {config: p.Config, lifecycle: "running"}}
+			if err := state.refreshScope(context.Background(), p.inWorkspace(project.ID, project.Workspaces[0])); err != nil {
+				t.Fatal(err)
+			}
 			mux := http.NewServeMux()
 			state.projectRoutes(mux, context.Background())
 			mux.HandleFunc("DELETE /api/projects/{project}", state.unregister)

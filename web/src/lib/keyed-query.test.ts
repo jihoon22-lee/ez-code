@@ -77,6 +77,26 @@ describe("createKeyedQuery", () => {
     expect(calls).toHaveLength(3);
   });
 
+  it("takes an answer that came another way in the place of the one a read would bring", async () => {
+    const { calls, read } = reader();
+    const query = createKeyedQuery(read);
+    const told = vi.fn();
+    query.put("w1", "given");
+    query.subscribe("w1", told);
+    expect(calls).toHaveLength(0);
+    expect(query.get("w1")).toEqual({ data: "given", error: undefined, loading: false });
+    void query.reload("w1");
+    query.invalidate("w1");
+    query.put("w1", "newer");
+    expect(calls[0].signal.aborted).toBe(true);
+    calls[0].answer("old");
+    await settle();
+    vi.advanceTimersByTime(1000);
+    expect(query.get("w1")).toEqual({ data: "newer", error: undefined, loading: false });
+    expect(told).toHaveBeenCalledTimes(2);
+    expect(calls).toHaveLength(1);
+  });
+
   it("lets a read finish while changes go on, and reads what came after it began", async () => {
     const { calls, read } = reader();
     const query = createKeyedQuery(read, 150);

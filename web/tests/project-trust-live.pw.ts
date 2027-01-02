@@ -62,12 +62,14 @@ async function shot(page: Page, name: string) {
 
 const ran = (repo: Repository) => repo.markers.filter((path) => existsSync(path));
 
-async function trusted(page: Page, base: string, name: string): Promise<boolean | undefined> {
-  const state = (await (await page.request.get(base + "/api/state")).json()) as {
-    projects: { name: string; configTrusted?: boolean }[];
-  };
-  return state.projects.find((p) => p.name === name)?.configTrusted;
+interface Answers { configTrusted?: boolean; configTrustClaude?: boolean }
+
+async function answersOf(page: Page, base: string, name: string): Promise<Answers | undefined> {
+  const state = (await (await page.request.get(base + "/api/state")).json()) as { projects: ({ name: string } & Answers)[] };
+  return state.projects.find((p) => p.name === name);
 }
+
+const trusted = async (page: Page, base: string, name: string) => (await answersOf(page, base, name))?.configTrusted;
 
 const notice = (page: Page) => page.locator('[data-project-trust="notice"]');
 const prompt = (page: Page) => page.getByRole("textbox", { name: "새 세션 첫 프롬프트" });
@@ -77,12 +79,10 @@ async function openRegistration(page: Page, directory: string) {
   await page.getByRole("button", { name: "프로젝트 등록" }).filter({ visible: true }).first().click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
-  await dialog.getByPlaceholder("/home/user/projects/my-app").fill(directory);
-  const answer = dialog.locator('[data-project-trust="answer"]');
-  // Asked anew every time, and never answered for the user.
-  await expect(answer).toBeVisible();
-  await expect(answer).not.toBeChecked();
-  return { dialog, answer };
+  const path = dialog.getByLabel("프로젝트 폴더 절대 경로");
+  await path.fill(directory);
+  await expect(dialog.locator('[data-project-trust="asked"]')).toContainText("신뢰하나요?");
+  return { dialog, path };
 }
 
 /** The row of a Project's card on the overview: its name and its buttons. */
@@ -106,10 +106,10 @@ test("a repository's own config waits for the user's answer, and the answer is g
   await page.setViewportSize(DESKTOP);
   const { base } = await openPrivateBrowser(page);
 
-  // Registered without the answer: the Project is there, its config is not read.
-  const { dialog } = await openRegistration(page, later.directory);
+  // Registered with Enter, which gives no trust: the Project is there, its config is not read.
+  const { dialog, path } = await openRegistration(page, later.directory);
   await shot(page, "desktop-register.png");
-  await dialog.getByRole("button", { name: "등록하기" }).click();
+  await path.press("Enter");
   await expect(dialog).toHaveCount(0);
   await expect(notice(page)).toBeVisible({ timeout: 30_000 });
   await expect(prompt(page)).toBeDisabled();
@@ -149,15 +149,14 @@ test("on a phone the answer is given at registration, and an unanswered Project 
   await page.setViewportSize(MOBILE);
   const { base } = await openPrivateBrowser(page);
 
-  // Answered in the dialog: the new-session screen opens without the notice.
-  const { dialog, answer } = await openRegistration(page, atOnce.directory);
-  await answer.check();
+  // Answered in the dialog, for both kinds of settings: the new-session screen opens without the notice.
+  const { dialog } = await openRegistration(page, atOnce.directory);
   await shot(page, "mobile-register.png");
-  await dialog.getByRole("button", { name: "등록하기" }).click();
+  await dialog.getByRole("button", { name: "신뢰하고 등록" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(prompt(page)).toBeEnabled({ timeout: 30_000 });
   await expect(notice(page)).toHaveCount(0);
-  expect(await trusted(page, base, atOnce.name)).toBe(true);
+  expect(await answersOf(page, base, atOnce.name)).toMatchObject({ configTrusted: true, configTrustClaude: true });
 
   // The Project the harness registered without the answer.
   await toOverview(page);

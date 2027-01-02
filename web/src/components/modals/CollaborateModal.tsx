@@ -3,6 +3,7 @@ import { ArrowRight, GitBranch, GitCompareArrows, MessageSquareShare, SearchCode
 import { api, ApiError, assertSessionStore } from "../../lib/api";
 import { checkDelivery, collaborationTitle, deliverFirst, previewOf, type Attempt, type ContextPreview, type Destination } from "../../lib/collaboration";
 import { mergeDraft } from "../../lib/draft-merge";
+import { blockingTrust } from "../../lib/project-trust";
 import { onlineProviders } from "../../lib/session-choice";
 import type { Session } from "../../lib/types";
 import { cn } from "../../lib/utils";
@@ -14,6 +15,7 @@ import { useUI, type CollabAction } from "../../store/ui-store";
 import { DialogActions, Modal } from "../../ui/dialog";
 import { Button, Input, Select } from "../../ui/primitives";
 import { Tick } from "../../ui/form";
+import { ProjectTrustNotice } from "../ProjectTrust";
 
 interface Opening {
   message: string;
@@ -65,7 +67,12 @@ function Collaboration({ session }: { session: Session }) {
   const targetModel = provider && [pickedModel, provider.defaultModel, provider.models[0]]
     .find((model) => model && provider.models.includes(model));
   const agent = action === "review" && provider?.agents.includes("plan") ? "plan" : provider?.agents[0];
-  const ready = Boolean(provider && targetModel && agent);
+  const projects = useAppStore((s) => s.projects);
+  const untrusted = blockingTrust(
+    useAppStore((s) => s.features), projects, projects.find((p) => p.id === session.project),
+    action === "worktree" ? undefined : session.workspace, provider, providers,
+  );
+  const ready = Boolean(provider && targetModel && agent && !untrusted);
 
   // A request already sent can still finish. Closing the dialog must not
   // start the next operation or navigate away from another session.
@@ -281,6 +288,8 @@ function Collaboration({ session }: { session: Session }) {
             </Select>
           </div>
         </div>
+
+        {untrusted && <ProjectTrustNotice {...untrusted} />}
 
         {action === "worktree" && (
           <div className="space-y-1">

@@ -79,7 +79,7 @@ export function ProviderManagerView() {
   }, [shown]);
   const [compatTarget, setCompatTarget] = useState<Provider | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Provider | null>(null);
-  const removeImpact = useRemovalImpact(deleteTarget ? { provider: deleteTarget.id } : null);
+  const removeImpact = useRemovalImpact(deleteTarget?.id);
   const [logModal, setLogModal] = useState<{ title: string; logs: string } | null>(null);
   const [configModal, setConfigModal] = useState<ConfigSelection | null>(null);
   const [impactConfirm, setImpactConfirm] = useState<{

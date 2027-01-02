@@ -73,7 +73,7 @@ func (r *autoRun) left() (cards []AttentionRequest) {
 		if over {
 			return cards
 		}
-		if err := r.s.refreshScope(r.t.Context(), r.p, false); err != nil {
+		if err := r.s.refreshScope(r.t.Context(), r.p); err != nil {
 			r.t.Fatal(err)
 		}
 		r.s.mu.Lock()

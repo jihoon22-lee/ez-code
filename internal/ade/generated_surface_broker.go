@@ -529,14 +529,20 @@ func (b *surfaceBroker) canPend(owner surfaceOwner) bool {
 }
 
 func (b *surfaceBroker) hasPending(project, workspace string) bool {
+	return len(b.waiting(project, workspace)) > 0
+}
+
+// waiting lists the sessions of a Project and a Workspace, "" being any, with a
+// form nobody has answered yet.
+func (b *surfaceBroker) waiting(project, workspace string) (sessions []string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, entry := range b.pending {
 		if (project == "" || project == entry.owner.Project) && (workspace == "" || workspace == entry.owner.Workspace) {
-			return true
+			sessions = append(sessions, entry.owner.Session)
 		}
 	}
-	return false
+	return sessions
 }
 
 func (b *surfaceBroker) admit(ctx context.Context, p *Provider, epoch string, owner surfaceOwner, request nativeSurfaceRequest) (generatedSurface, *pendingSurface, error) {

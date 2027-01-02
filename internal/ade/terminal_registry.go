@@ -2,6 +2,7 @@ package ade
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -288,6 +289,36 @@ func (r *terminalRegistry) dismiss(terminal *terminalSession) error {
 		r.forget(terminal)
 	}
 	return err
+}
+
+// end closes the terminals of a Workspace that is about to go and returns once
+// their processes are gone, or can not be said to be. Callers see to it that no
+// other is opened there.
+func (r *terminalRegistry) end(ctx context.Context, workspace string) error {
+	r.mu.Lock()
+	var open []*terminalSession
+	for _, terminal := range r.entries {
+		if view := terminal.snapshot(); isTerminalActive(view) && view.Workspace == workspace {
+			open = append(open, terminal)
+		}
+	}
+	r.mu.Unlock()
+	for _, terminal := range open {
+		if err := r.dismiss(terminal); err != nil {
+			return err
+		}
+	}
+	for _, terminal := range open {
+		select {
+		case <-terminal.done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if len(r.active(workspace)) > 0 {
+		return errTerminalCleanup
+	}
+	return nil
 }
 
 // shutdownForExit detaches running detached PTY hosts so their shells survive

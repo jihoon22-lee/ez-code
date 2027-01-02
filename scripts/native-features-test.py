@@ -5,7 +5,8 @@ A retry the Native schedules after a rate limit, a shell tool's live output
 (including a burst larger than one read), which files its tools say they
 changed, moving a blocking shell to the background (and the update readiness
 and unregister checks while it runs), a manual compaction that ends and one
-that fails, and MCP changes.
+that fails, MCP changes, and leaving a Project whose Provider was stopped in the
+middle of a command, and one whose folder was deleted.
 
 Run by the `native` suite of scripts/test-stack on an isolated instance with
 the test model control on. A fixture model in this process answers each
@@ -17,6 +18,7 @@ import http.client
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -29,7 +31,8 @@ from urllib.parse import quote, urlencode
 SCRIPTS = Path(__file__).resolve().parent
 REPO = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
-from instance import ISOLATED, ROOT, DaemonConnection, accepted, daemon_request, registered_providers, wait_until  # noqa: E402
+from instance import (ISOLATED, ROOT, DaemonConnection, accepted, daemon_request, leave, registered_providers, removal,  # noqa: E402
+                      wait_until, wait_update_ready)
 from instance import daemon_json as api  # noqa: E402
 
 
@@ -536,7 +539,7 @@ def check_background(provider, key, stream, project):
     still = readiness()
     assert not still["ready"] and any("명령 1개 실행 중" in b for b in still["blockers"]), still
     code, body = daemon_request(f"/api/projects/{project['id']}", method="DELETE")
-    assert code == 409 and "(명령 실행 중)" in body.decode(), (code, body.decode())
+    assert code == 409 and "명령 1개 실행 중" in body.decode(), (code, body.decode())
     # When it ends, Native runs the session again with its result.
     known = run_ids(key)
     wait_run_end(key, known, 60)
@@ -638,6 +641,88 @@ def browser(providers, projects):
                    cwd=REPO, env=env, check=True)
 
 
+def working_in(folder):
+    """The command lines of the processes that work in a folder, also in one that was deleted under them."""
+    found = []
+    for process in Path("/proc").iterdir():
+        try:
+            if process.name.isdigit() and Path(os.readlink(process / "cwd").removesuffix(" (deleted)")).is_relative_to(folder):
+                found.append((process / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip())
+        except OSError:
+            pass  # It ended, or belongs to another user.
+    return found
+
+
+def switch(provider, action):
+    """Stops or starts a Provider as the web does: what that cuts off is shown, then confirmed."""
+    path = f"/api/providers/{provider['id']}/{action}"
+    body = {"epoch": next(p["epoch"] for p in api("/api/state")["providers"] if p["id"] == provider["id"])}
+    code, answer = daemon_request(path, body, timeout=60)
+    if code == 409:
+        code, answer = daemon_request(path, {**body, "confirmation": json.loads(answer)["confirmation"]}, timeout=60)
+    assert 200 <= code < 300, (action, code, answer)
+
+
+def check_leaving(providers, projects):
+    """Leaving a Project while its agents work, after they were stopped, and without its folder.
+
+    Nobody can be asked what an agent does once its Provider is off. The stop
+    ends its commands, and the Daemon sees for itself that none is left.
+
+    The folder of one more Project is deleted while all of them work in it. That
+    holds it back like any other until they are done. A Provider that was
+    started since refuses every question about a folder that is not there, and
+    that holds back neither the Project nor an update.
+    """
+    def work(provider, project):
+        key = api("/api/sessions", {"provider": provider["id"], "project": project["id"], "workspace": project["workspaces"][0]["id"],
+                                    "model": "fixture/local", "agent": "build", "title": f"{provider['version']} leaving"})["key"]
+        prompt(provider, key, "background")
+        return "session", key
+
+    def commands(folder):
+        return working_in(folder).count("sleep 30")
+
+    def held(project):
+        found = removal(project["id"])["blocks"]
+        assert all("실행 중" in block["reason"] for block in found), found
+        return sorted((block["kind"], block.get("session", "")) for block in found)
+
+    gone = ROOT / "native-gone"
+    gone.mkdir()
+    lost = api("/api/projects", accepted({"directory": str(gone)}))
+    everyone = sorted(work(provider, lost) for provider in providers)
+    wait_until(lambda: commands(gone) == len(providers), timeout=30, message="not all commands run")
+    assert held(lost) == everyone, held(lost)
+    shutil.rmtree(gone)
+    assert commands(gone) == len(providers) and held(lost) == everyone, (working_in(gone), held(lost))
+    for provider in providers:
+        project, folder = projects[provider["id"]], ROOT / f"native-{provider['id']}"
+        session = work(provider, project)
+        wait_until(lambda: commands(folder), timeout=30, message="the command does not run")
+        assert held(project) == [session], held(project)
+        switch(provider, "stop")
+        assert held(project) == [] and working_in(folder) == [], (held(project), working_in(folder))
+        leave(project["id"])
+        assert (folder / "notes.txt").is_file(), "the folder went with the Project"
+    assert held(lost) == [] and working_in(gone) == [], (held(lost), working_in(gone))
+    for provider in providers:
+        switch(provider, "start")
+    wait_until(lambda: answering(len(providers)), timeout=90, message="the Providers did not start again")
+    assert held(lost) == [], held(lost)
+    wait_update_ready(message="a Project without its folder holds the update back")
+    leave(lost["id"])
+    assert api("/api/state")["projects"] == [], api("/api/state")["projects"]
+    print(f"leaving: {len(providers)} Projects whose Provider was stopped in the middle of a command, and one without its folder", flush=True)
+
+
+def answering(count):
+    """The state, once that many Providers answer and have the fixture's model."""
+    state = api("/api/state")
+    rows = state["providers"]
+    return state if len(rows) == count and all(all(p["health"].values()) and "fixture/local" in (p["models"] or []) for p in rows) else None
+
+
 def main():
     if not ISOLATED or os.getenv("EZ_CODE_TEST_MODEL_CONTROL") != "1":
         raise SystemExit("isolated test instance with the test model control only")
@@ -654,13 +739,7 @@ def main():
             subprocess.run([SCRIPTS / "dev", "start"], check=True)
 
             registered = registered_providers()
-
-            def ready():
-                state = api("/api/state")
-                providers = state["providers"]
-                return len(providers) == len(registered) and all(all(p["health"].values()) and "fixture/local" in p["models"] for p in providers) and state
-
-            state = wait_until(ready, timeout=90, message="providers not ready")
+            state = wait_until(lambda: answering(len(registered)), timeout=90, message="providers not ready")
             assert FEATURES <= set(state["features"]), state["features"]
             configs = {c["id"]: c for c in json.loads((ROOT / "providers.json").read_text())}
             order = [r["id"] for r in registered]
@@ -671,6 +750,7 @@ def main():
             for provider in providers:
                 projects[provider["id"]] = check(provider, configs, fixture)
             browser(providers, projects)
+            check_leaving(providers, projects)
         finally:
             fixture.shutdown()
             thread.join()

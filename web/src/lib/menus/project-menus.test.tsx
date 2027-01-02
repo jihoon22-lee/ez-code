@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { findEntry, flattenEntries, type MenuNode } from "../../ui/menu-model";
-import type { Project, Provider, Session, Workspace } from "../types";
+import type { Project, Workspace } from "../types";
 import {
   buildProjectMenu,
   buildWorkspaceMenu,
-  unregisterBlock,
   type ProjectMenuActions,
   type ProjectMenuState,
   type WorkspaceMenuActions,
@@ -13,10 +12,6 @@ import {
 const noop = () => {};
 const ws = (over: Partial<Workspace> = {}): Workspace => ({ id: "w1", host: "h", directory: "/r/app", ...over });
 const project = (over: Partial<Project> = {}): Project => ({ id: "proj", name: "app", directory: "/r/app", workspaces: [ws()], ...over }) as Project;
-const session = (over: Partial<Session> = {}): Session => ({
-  key: "p~1", native: "1", provider: "p", project: "proj", workspace: "w1", title: "t", status: "idle", agent: "", updated: 1,
-  attention: { known: true, permissions: 0, questions: 0 }, ...over,
-});
 const actions: ProjectMenuActions = {
   newSession: noop, openTerminal: noop, openFiles: noop, showWorktrees: noop, openGit: noop, toggleFavorite: noop, collapseAll: noop,
   expandAll: noop, copyPath: noop, settings: noop, unregister: noop,
@@ -58,33 +53,10 @@ describe("buildProjectMenu", () => {
     expect(ids(1)).toEqual(expect.arrayContaining(["collapse-all", "expand-all"]));
   });
 
-  it("keeps the unregistration block and its reason, and marks it dangerous", () => {
-    const menu = buildProjectMenu(state({ unregisterBlock: "실행 중인 세션이 1개 있습니다" }), actions);
-    expect(entry(menu, "unregister").disabled).toBe(true);
-    expect(entry(menu, "unregister").reason).toBe("실행 중인 세션이 1개 있습니다");
-    expect(entry(menu, "unregister").danger).toBe(true);
-    expect(entry(buildProjectMenu(state(), actions), "unregister").disabled).toBe(false);
-  });
-});
-
-describe("unregisterBlock", () => {
-  it("allows a project that is idle and known", () => {
-    expect(unregisterBlock(project(), [session()])).toBeUndefined();
-    expect(unregisterBlock(project(), [])).toBeUndefined();
-  });
-
-  it("blocks on running work, pending requests and unknown state of its own sessions only", () => {
-    expect(unregisterBlock(project(), [session({ status: "running" })])).toMatch(/실행 중/);
-    expect(unregisterBlock(project(), [session({ attention: { known: true, permissions: 1, questions: 1 } })])).toMatch(/2건/);
-    expect(unregisterBlock(project(), [session({ attention: { known: false, permissions: 0, questions: 0 } })])).toMatch(/확인할 수 없습니다/);
-    expect(unregisterBlock(project(), [session({ project: "other", status: "running" })])).toBeUndefined();
-  });
-
-  it("blocks while any provider is not ready, as the Daemon does", () => {
-    const ready = { id: "p", name: "OpenCode", lifecycle: "running", health: { api: true } } as Provider;
-    expect(unregisterBlock(project(), [], [ready])).toBeUndefined();
-    expect(unregisterBlock(project(), [], [{ ...ready, lifecycle: "restarting" } as Provider])).toMatch(/OpenCode/);
-    expect(unregisterBlock(project(), [], [{ ...ready, health: { api: false } } as Provider])).toMatch(/확인할 수 없습니다/);
+  it("always leads to the end of a registration: what is in its way is told there", () => {
+    const unregister = entry(buildProjectMenu(state(), actions), "unregister");
+    expect(unregister).toMatchObject({ danger: true });
+    expect(unregister.disabled).toBeFalsy();
   });
 });
 

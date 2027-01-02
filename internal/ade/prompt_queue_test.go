@@ -544,8 +544,8 @@ func queueBlockerLines(blockers []string) []string {
 	return lines
 }
 
-// The update check and the unregister name the session whose queue holds
-// them back, so the user knows where to look.
+// The update check names the session whose queue holds it back, so the user
+// knows where to look, and unregistering says how many messages would be lost.
 func TestQueueBlockersNameTheSession(t *testing.T) {
 	f := newQueueFixture(t)
 	f.insert(t, queueID(0), "waiting")
@@ -558,8 +558,8 @@ func TestQueueBlockersNameTheSession(t *testing.T) {
 	mux.HandleFunc("DELETE /api/projects/{project}", f.s.unregister)
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/api/projects/proj", nil))
-	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "프롬프트 대기열") || !strings.Contains(w.Body.String(), "결제 리팩터링") {
-		t.Fatalf("the unregister must name the session: %d %s", w.Code, w.Body)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "보내지 않은 메시지 2개") {
+		t.Fatalf("the unregister must count the messages: %d %s", w.Code, w.Body)
 	}
 	if f.state(t, queueID(0)) != "waiting" || f.state(t, queueID(1)) != "blocked" {
 		t.Fatal("a live session's rows were touched")

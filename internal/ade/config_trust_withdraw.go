@@ -335,31 +335,34 @@ func (s *State) dropCheckedLocations(ctx context.Context, p *Provider, project P
 func (s *State) boundaryRemovalImpact(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	project, workspace, provider := q.Get("project"), q.Get("workspace"), q.Get("provider")
-	var query string
-	var args []any
+	var count int
+	var err error
 	switch {
 	case provider != "" && project == "" && workspace == "":
-		query, args = "provider=?", []any{provider}
-	case provider == "" && project != "" && workspace != "":
-		query, args = "target=? AND workspace=?", []any{project, workspace}
+		err = s.registry.db.QueryRowContext(r.Context(), "SELECT count(*) FROM project_boundary_grants WHERE provider=?", provider).Scan(&count)
 	case provider == "" && project != "":
-		query, args = "project=? OR target=?", []any{project, project}
+		count, err = s.grantsAbout(r.Context(), project, workspace)
 	default:
 		http.Error(w, "등록 해제 대상을 확인하세요.", 400)
 		return
 	}
-	var count int
-	if err := s.registry.db.QueryRowContext(r.Context(), "SELECT count(*) FROM project_boundary_grants WHERE "+query, args...).Scan(&count); err != nil {
+	if err != nil {
 		http.Error(w, "접근 권한 수를 확인하지 못했습니다.", 500)
 		return
 	}
-	if project != "" && workspace == "" {
-		n, err := s.accessCount(r.Context(), project)
-		if err != nil {
-			http.Error(w, "접근 권한 수를 확인하지 못했습니다.", 500)
-			return
-		}
-		count += n
-	}
 	writeJSON(w, obj{"grants": count})
+}
+
+// grantsAbout counts the consents that end with a Project, or with one
+// Workspace of it.
+func (s *State) grantsAbout(ctx context.Context, project, workspace string) (count int, err error) {
+	if workspace != "" {
+		err = s.registry.db.QueryRowContext(ctx, "SELECT count(*) FROM project_boundary_grants WHERE target=? AND workspace=?", project, workspace).Scan(&count)
+		return count, err
+	}
+	if err = s.registry.db.QueryRowContext(ctx, "SELECT count(*) FROM project_boundary_grants WHERE project=? OR target=?", project, project).Scan(&count); err != nil {
+		return 0, err
+	}
+	access, err := s.accessCount(ctx, project)
+	return count + access, err
 }

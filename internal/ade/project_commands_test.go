@@ -281,7 +281,7 @@ func TestACheckAndItsTask(t *testing.T) {
 		t.Errorf("an update may begin: %q", blockers)
 	}
 	f.ended(t) // its queue is empty
-	refusedSaying(t, unregisterProject(f, "home"), http.StatusConflict, "실행 중인 명령 1개를 종료한 후")
+	refusedSaying(t, unregisterProject(f, "home"), http.StatusConflict, "실행 중인 명령 1개")
 	if !f.s.managedTrees.workspaceBusy("home", workspace) {
 		t.Error("the Workspace counts as free")
 	}

@@ -5,25 +5,17 @@ import { GitHubCloneFields } from "./GitHubCloneFields";
 import { GithubIcon } from "../GithubIcon";
 import { api, ApiError } from "../../lib/api";
 import { buildImportApplyBody } from "../../lib/contracts";
-import {
-  hasProjectTrust,
-  registrationRequest,
-  WIDE_CONFIRM_IMPORT_LABEL,
-  WIDE_CONFIRM_LABEL,
-  wideConfirmable,
-  wideRefusal,
-  withTrustAnswer,
-} from "../../lib/project-trust";
+import { pendingTrust, readsProjectConfig, registrationRequest, wideConfirmable, wideRefusal, withTrustAnswer } from "../../lib/project-trust";
 import type { ImportCandidate, Project } from "../../lib/types";
 import { cn, formatRelativeTime } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { DialogActions, Modal } from "../../ui/dialog";
-import { FormError, Tick } from "../../ui/form";
+import { Field, FormError, Tick } from "../../ui/form";
 import { segment, SEGMENTS } from "../../ui/segment";
 import { Badge, Button, Input, Select } from "../../ui/primitives";
-import { TrustAnswerField, WideNotice } from "../ProjectTrust";
+import { RegisterButtons, TrustAsked, WideNotice } from "../ProjectTrust";
 
 type Tab = "local" | "new" | "github" | "import";
 
@@ -68,9 +60,9 @@ export function AddProjectModal() {
   const open = useUI((s) => s.addProjectOpen);
   const setOpen = useUI((s) => s.setAddProjectOpen);
   const openDraftSession = useUI((s) => s.openDraftSession);
+  const projects = useAppStore((s) => s.projects);
   const providers = useAppStore((s) => s.providers);
   const features = useAppStore((s) => s.features);
-  const trustAsked = hasProjectTrust(features);
 
   const [tab, setTab] = useState<Tab>("local");
   const [directory, setDirectory] = useState("");
@@ -79,18 +71,14 @@ export function AddProjectModal() {
   const [useGitHubLogin, setUseGitHubLogin] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  // The answer to the repository-config question, asked anew for every
-  // registration: unchecked when the dialog opens and when the tab changes.
-  const [trust, setTrust] = useState(false);
-  // The Daemon's sentence after it called the path wide; while set, the
-  // submit resends with `confirmWide`. Editing the path clears it.
+  // The Daemon's sentence after it called the path wide; while set, either
+  // answer is sent with `confirmWide`. Editing the path clears it.
   const [wide, setWide] = useState("");
   const [seenOpen, setSeenOpen] = useState(open);
   if (open !== seenOpen) {
     setSeenOpen(open);
     if (open) {
       setUseGitHubLogin(false);
-      setTrust(false);
       setWide("");
     }
   }
@@ -110,16 +98,14 @@ export function AddProjectModal() {
   const [selectedKeys, setSelectedKeys] = useState<Record<string, { directory: string; native?: string }>>({});
   const [loadingImport, setLoadingImport] = useState(false);
 
-  async function submitLocalOrGitHub(e: React.FormEvent) {
-    e.preventDefault();
-    if (busy) return;
-    // This form is not shown on the import tab; the narrowing is for the types.
-    const formTab = tab === "import" ? "local" : tab;
+  async function register(trust: boolean) {
+    // Not shown on the import tab; the narrowing is for the types.
+    if (busy || tab === "import") return;
     setBusy(true);
     setError("");
     try {
       const { endpoint, body } = registrationRequest(
-        formTab,
+        tab,
         { directory, repository, useGitHubLogin, githubHost },
         { trust, confirmWide: Boolean(wide) },
         features,
@@ -128,14 +114,13 @@ export function AddProjectModal() {
       toast(`"${project.name}" 프로젝트를 등록했습니다`, "success");
       setDirectory("");
       setRepository("");
-      setTrust(false);
       setWide("");
       setOpen(false);
       // An untrusted Project opens too: the new-session screen shows the
       // trust notice there, with the button that answers it.
       openDraftSession(project.id);
     } catch (err) {
-      const sentence = wideConfirmable(formTab) ? wideRefusal(features, err) : "";
+      const sentence = wideConfirmable(tab) ? wideRefusal(features, err) : "";
       if (sentence) setWide(sentence);
       else setError(err instanceof ApiError ? err.message : "프로젝트를 등록하지 못했습니다.");
     } finally {
@@ -149,7 +134,6 @@ export function AddProjectModal() {
     setImportProvider(pid);
     setError("");
     setWide("");
-    if (pid !== importProvider || !opts?.append) setTrust(false);
     if (!opts?.append) {
       // Never let a failed provider switch leave the previous list or
       // its selection eligible for an import under the new provider.
@@ -196,7 +180,6 @@ export function AddProjectModal() {
 
   function toggleCandidate(item: ImportCandidate) {
     const key = candidateKey(item);
-    setTrust(false);
     setWide("");
     setSelectedKeys((prev) => {
       const next = { ...prev };
@@ -206,7 +189,7 @@ export function AddProjectModal() {
     });
   }
 
-  async function applyImport() {
+  async function applyImport(trust: boolean) {
     if (!importProvider || !importEpoch || loadingImport || busy) return;
     const items = Object.values(selectedKeys);
     if (items.length === 0) return;
@@ -221,7 +204,6 @@ export function AddProjectModal() {
         }),
       });
       toast("선택한 프로젝트와 세션을 가져왔습니다", "success");
-      setTrust(false);
       setWide("");
       setOpen(false);
     } catch (err) {
@@ -240,7 +222,16 @@ export function AddProjectModal() {
     { id: "import", label: "기존 세션 가져오기", icon: <Import size={13} /> },
   ];
 
-  const selectedCount = Object.keys(selectedKeys).length;
+  // Only OpenCode tells of its conversations across folders. The others are asked about one folder at a time.
+  const importable = providers.filter((p) => p.lifecycle === "running" && p.protocol === "v2");
+  const from = importable.find((p) => p.id === importProvider);
+  const selected = Object.values(selectedKeys);
+  /** Whether the Provider reads a session of the folder only with the trust of its Project. */
+  const withheld = (directory: string) => {
+    const owner = projects.find((p) => p.workspaces.some((w) => w.directory === directory));
+    return Boolean(from && readsProjectConfig(from) && (!owner || pendingTrust(features, owner, [from]).length > 0));
+  };
+  const needsTrust = selected.some((item) => item.native && withheld(item.directory));
 
   return (
     <Modal open={open} onOpenChange={setOpen} title="프로젝트 등록" className="max-w-lg">
@@ -253,7 +244,7 @@ export function AddProjectModal() {
               type="button"
               role="tab"
               aria-selected={tab === t.id}
-              onClick={() => { setTab(t.id); setError(""); setTrust(false); setWide(""); }}
+              onClick={() => { setTab(t.id); setError(""); setWide(""); }}
               className={cn(segment(tab === t.id), "flex-1 max-md:basis-[40%]")}
             >
               {t.icon}
@@ -263,7 +254,7 @@ export function AddProjectModal() {
         </div>
 
         {tab !== "import" ? (
-          <form onSubmit={submitLocalOrGitHub} className="space-y-3">
+          <form onSubmit={(e) => e.preventDefault()} className="space-y-3">
             {tab === "github" && features.includes(GITHUB_HOSTS) ? (
               <GitHubCloneFields
                 host={githubHost}
@@ -274,73 +265,73 @@ export function AddProjectModal() {
                   setGithubHost(host);
                   setUseGitHubLogin(false);
                   setRepository(value);
-                  setTrust(false);
                   setError("");
                 }}
-                onRepository={(value) => { setRepository(value); setTrust(false); setError(""); }}
+                onRepository={(value) => { setRepository(value); setError(""); }}
                 onLogin={setUseGitHubLogin}
               />
             ) : tab === "github" ? (
               <>
-                <div className="space-y-1">
-                  <label className="text-12 font-medium text-dim">저장소 (owner/repo 또는 HTTPS URL)</label>
+                <Field label="저장소 (owner/repo 또는 HTTPS URL)">
                   <Input
                     value={repository}
                     disabled={busy}
-                    onChange={(e) => { setRepository(e.target.value); setTrust(false); setWide(""); }}
+                    onChange={(e) => { setRepository(e.target.value); setWide(""); }}
                     placeholder="예: owner/my-repo"
                     className="font-mono"
                     autoFocus
-                    required
                   />
-                </div>
+                </Field>
                 <Tick checked={useGitHubLogin} disabled={busy} onChange={setUseGitHubLogin}>비공개 저장소 복제 시 호스트 GitHub CLI 로그인 사용</Tick>
               </>
             ) : (
               <div className="space-y-1">
-                <label className="text-12 font-medium text-dim">
-                  {tab === "new" ? "새로 만들 폴더 절대 경로" : "프로젝트 폴더 절대 경로"}
-                </label>
-                <Input
-                  value={directory}
-                  disabled={busy}
-                  onChange={(e) => { setDirectory(e.target.value); setTrust(false); setWide(""); }}
-                  placeholder="/home/user/projects/my-app"
-                  className="font-mono"
-                  autoFocus
-                  required
-                />
+                <Field label={tab === "new" ? "새로 만들 폴더 절대 경로" : "프로젝트 폴더 절대 경로"}>
+                  <Input
+                    value={directory}
+                    disabled={busy}
+                    onChange={(e) => { setDirectory(e.target.value); setWide(""); }}
+                    placeholder="/home/user/projects/my-app"
+                    className="font-mono"
+                    autoFocus
+                  />
+                </Field>
                 <p className="text-12 text-faint">
                   같은 Git 저장소의 Worktree를 등록하면 자동으로 하나의 프로젝트로 묶입니다.
                 </p>
               </div>
             )}
 
-            {trustAsked && <TrustAnswerField checked={trust} onChange={setTrust} disabled={busy} />}
+            <TrustAsked />
             {wide && <WideNotice sentence={wide} />}
             <FormError>{error}</FormError>
             <DialogActions>
               <Button variant="ghost" onClick={() => setOpen(false)}>취소</Button>
-              <Button type="submit" variant="primary" disabled={busy} {...(wide ? { "data-project-wide": "confirm" } : {})}>
-                {busy ? "처리 중…" : wide ? WIDE_CONFIRM_LABEL : tab === "github" ? "복제 및 등록" : tab === "new" ? "폴더 생성 및 등록" : "등록하기"}
-              </Button>
+              <RegisterButtons
+                busy={busy}
+                disabled={!(tab === "github" ? repository : directory).trim()}
+                wide={Boolean(wide)}
+                onAnswer={(trust) => void register(trust)}
+              />
             </DialogActions>
           </form>
         ) : (
           <div className="space-y-3">
             <div className="space-y-1">
-              <label className="text-12 font-medium text-dim">가져올 OpenCode Provider</label>
-              <Select
-                value={importProvider}
-                disabled={busy}
-                onChange={(e) => void loadImportPreview(e.target.value, { q: importQuery })}
-                className="w-full"
-              >
-                <option value="">Provider 선택…</option>
-                {providers.filter((p) => p.lifecycle === "running").map((p) => (
-                  <option key={p.id} value={p.id}>{p.name} ({p.version})</option>
-                ))}
-              </Select>
+              <Field label="가져올 OpenCode Provider">
+                <Select
+                  value={importProvider}
+                  disabled={busy || importable.length === 0}
+                  onChange={(e) => void loadImportPreview(e.target.value, { q: importQuery })}
+                  className="w-full"
+                >
+                  <option value="">{importable.length > 0 ? "Provider 선택…" : "실행 중인 OpenCode가 없습니다"}</option>
+                  {importable.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name} ({p.version})</option>
+                  ))}
+                </Select>
+              </Field>
+              <p className="text-12 text-faint">다른 에이전트의 대화는 폴더를 등록하면 그 폴더의 것이 세션 목록에 나옵니다.</p>
             </div>
 
             {importProvider && (
@@ -423,19 +414,20 @@ export function AddProjectModal() {
               </div>
             )}
 
-            {trustAsked && <TrustAnswerField checked={trust} onChange={setTrust} disabled={busy} importing />}
+            <TrustAsked sessions={!from || readsProjectConfig(from)} />
             {wide && <WideNotice sentence={wide} />}
             <FormError>{error}</FormError>
             <DialogActions>
+              <span className="mr-auto text-12 text-dim">{selected.length}개 선택</span>
               <Button variant="ghost" onClick={() => setOpen(false)}>취소</Button>
-              <Button
-                variant="primary"
-                disabled={busy || loadingImport || !importEpoch || selectedCount === 0}
-                onClick={() => void applyImport()}
-                {...(wide ? { "data-project-wide": "confirm" } : {})}
-              >
-                {busy ? "가져오는 중…" : wide ? WIDE_CONFIRM_IMPORT_LABEL : `선택 항목 가져오기 (${selectedCount})`}
-              </Button>
+              <RegisterButtons
+                importing
+                busy={busy}
+                disabled={loadingImport || !importEpoch || selected.length === 0}
+                needsTrust={needsTrust}
+                wide={Boolean(wide)}
+                onAnswer={(trust) => void applyImport(trust)}
+              />
             </DialogActions>
           </div>
         )}

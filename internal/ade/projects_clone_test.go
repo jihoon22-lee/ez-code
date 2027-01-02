@@ -130,7 +130,7 @@ func TestLocalCloneFailuresReleaseStagingAndKeepExistingFiles(t *testing.T) {
 	if _, err := r.db.Exec("DROP TRIGGER fail_registration"); err != nil {
 		t.Fatal(err)
 	}
-	p, err := r.clone(t.Context(), "team/retry", true, registration{trustConfig: true})
+	p, err := r.clone(t.Context(), "team/retry", true, registration{trust: trusts{config: true}})
 	if err != nil || !p.ConfigTrusted {
 		t.Fatalf("retry: %v, trusted %v", err, p.ConfigTrusted)
 	}

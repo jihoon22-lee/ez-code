@@ -6,6 +6,12 @@ import type { Project } from "../lib/types";
 import { useAppStore } from "./app-store";
 import { toast } from "./toast-store";
 
+const ANSWERS: Record<TrustQuestion, { configTrusted?: true; configTrustClaude?: true }> = {
+  repository: { configTrusted: true },
+  claude: { configTrustClaude: true },
+  both: { configTrusted: true, configTrustClaude: true },
+};
+
 /**
  * Records that the user accepts the repository's own agent config. Only
  * `true` is sent here. Withdrawal has a separate idle check.
@@ -16,7 +22,7 @@ export async function trustProjectConfig(project: Pick<Project, "id" | "name">, 
   try {
     const updated = await api<Project>(`/api/projects/${encodeURIComponent(project.id)}`, {
       method: "PATCH",
-      body: question === "claude" ? { configTrustClaude: true } : { configTrusted: true },
+      body: ANSWERS[question],
     });
     if (updated && typeof updated === "object" && updated.id === project.id) {
       useAppStore.setState((s) => ({ projects: s.projects.map((p) => (p.id === updated.id ? updated : p)) }));
@@ -36,18 +42,6 @@ export async function setProjectFavorite(project: Project, favorite: boolean): P
     return true;
   } catch (err) {
     toast("즐겨찾기 변경 실패", "error", err instanceof ApiError ? err.message : undefined);
-    return false;
-  }
-}
-
-/** The Daemon blocks the unregistration when work is running; its reason is shown. */
-export async function unregisterProject(project: Project): Promise<boolean> {
-  try {
-    await api(`/api/projects/${encodeURIComponent(project.id)}`, { method: "DELETE" });
-    toast(`"${project.name}" 등록을 해제했습니다. 로컬 파일과 대화 기록은 보존됩니다.`, "info");
-    return true;
-  } catch (err) {
-    toast("등록 해제 차단됨", "error", err instanceof ApiError ? err.message : undefined);
     return false;
   }
 }

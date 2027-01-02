@@ -1261,7 +1261,9 @@ func TestScheduleTableIsAdditive(t *testing.T) {
 	}
 }
 
-func TestUnregisterWaitsUntilTheSchedulesAreDeleted(t *testing.T) {
+// The pages of v0.14.2 and before take a Project off without a list of what
+// goes with it, so for them nothing may.
+func TestAnOlderPageUnregistersOnlyWithoutSchedules(t *testing.T) {
 	root := t.TempDir()
 	demo := lifecycleDirectory(t, filepath.Join(root, "demo"))
 	reg, initial, err := openProjects(root, demo)
@@ -1292,10 +1294,10 @@ func TestUnregisterWaitsUntilTheSchedulesAreDeleted(t *testing.T) {
 		return w
 	}
 	// Both, the one that is off included.
-	if w := call("/api/projects/" + project.ID); w.Code != 409 || strings.TrimSpace(w.Body.String()) != "예약 2개를 지운 뒤 등록을 해제하세요." {
+	if w := call("/api/projects/" + project.ID); w.Code != 409 || strings.TrimSpace(w.Body.String()) != "등록을 해제하려면 먼저 끝내거나 지우세요: 예약 2개" {
 		t.Fatalf("unregister = %d %s", w.Code, w.Body)
 	}
-	if w := call("/api/projects/" + project.ID + "/workspaces/" + project.Workspaces[0].ID); w.Code != 409 || strings.TrimSpace(w.Body.String()) != "예약 2개를 지운 뒤 등록을 해제하세요." {
+	if w := call("/api/projects/" + project.ID + "/workspaces/" + project.Workspaces[0].ID); w.Code != 409 || strings.TrimSpace(w.Body.String()) != "등록을 해제하려면 먼저 끝내거나 지우세요: 예약 2개" {
 		t.Fatalf("workspace unregister = %d %s", w.Code, w.Body)
 	}
 	// The other workspace has none of them.

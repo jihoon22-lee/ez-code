@@ -349,7 +349,7 @@ func TestTheQuestionSaysWhatTheSwitchAllows(t *testing.T) {
 	look := func(scopes ...*Provider) {
 		t.Helper()
 		for _, scope := range scopes {
-			if err := f.s.refreshScope(t.Context(), scope, false); err != nil {
+			if err := f.s.refreshScope(t.Context(), scope); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -488,7 +488,7 @@ func TestTheSwitchAnswersOnlyWhatItCouldRead(t *testing.T) {
 	})}
 	look := func() {
 		t.Helper()
-		if err := f.s.refreshScope(t.Context(), scope, false); err != nil {
+		if err := f.s.refreshScope(t.Context(), scope); err != nil {
 			t.Fatal(err)
 		}
 	}

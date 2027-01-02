@@ -66,7 +66,8 @@ export function AssignDialog({ task: given, fresh = false, onClose }: { task: Li
   const provider = online.find((p) => p.id === (target === "session" ? chosen?.provider : choice?.provider));
   const workspace = project?.workspaces.find((w) => w.id === choice?.workspace);
   const ownTree = worktree && Boolean(workspace?.branch);
-  const untrusted = blockingTrust(useAppStore((s) => s.features), useAppStore((s) => s.projects), project, target === "session" ? chosen?.workspace : choice?.workspace, provider);
+  const place = target === "session" ? chosen?.workspace : choice?.workspace;
+  const untrusted = blockingTrust(useAppStore((s) => s.features), useAppStore((s) => s.projects), project, place, provider, providers);
   const ready = Boolean(project && provider && !untrusted && (target === "session" ? chosen : choice?.model && choice.agent));
 
   async function give() {

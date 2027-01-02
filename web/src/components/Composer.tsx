@@ -137,7 +137,7 @@ export function Composer({
   // prompts are refused until the answer is given, so it is asked here too.
   const features = useAppStore((s) => s.features);
   const sessionProject = useAppStore((s) => s.projects.find((p) => p.id === session.project));
-  const untrusted = blockingTrust(features, useAppStore((s) => s.projects), sessionProject, session.workspace, provider);
+  const untrusted = blockingTrust(features, useAppStore((s) => s.projects), sessionProject, session.workspace, provider, useAppStore((s) => s.providers));
   // References to other Workspaces and to session results exist only with a
   // Daemon that keeps the Project boundary (lib/project-boundary.ts); it
   // takes them only from a Provider whose sessions it manages.

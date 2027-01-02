@@ -126,6 +126,7 @@ type State struct {
 	cacheDirty      map[string]bool
 	cacheWrite      orderedMutex[cacheWriteLock]
 	scopeLocks      map[string]*scopeRefresh
+	scopeNews       map[string]int // what the stream told of the sessions, by Provider~Workspace
 	projectLife     map[string]*orderedRWMutex[projectLifeLock]
 	submitting      map[string]bool
 	store           *storeHealth
@@ -221,7 +222,7 @@ type State struct {
 }
 
 func newState() *State {
-	s := &State{store: &storeHealth{}, archives: map[archiveKey]bool{}, reviews: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*orderedRWMutex[projectLifeLock]{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, pushArmed: map[string]string{}, projects: map[string]Project{}, live: map[string]*textPreview{}, liveReasoning: map[string]*textPreview{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, broker: newSSEBroker(), wakeQueue: make(chan struct{}, 1)}
+	s := &State{store: &storeHealth{}, archives: map[archiveKey]bool{}, reviews: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*orderedRWMutex[projectLifeLock]{}, scopeLocks: map[string]*scopeRefresh{}, scopeNews: map[string]int{}, submitting: map[string]bool{}, pushArmed: map[string]string{}, projects: map[string]Project{}, live: map[string]*textPreview{}, liveReasoning: map[string]*textPreview{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, broker: newSSEBroker(), wakeQueue: make(chan struct{}, 1)}
 	s.lifetime = context.Background()
 	s.trust = &configTrust{}
 	s.treeCache = newWorkspaceTreeCache(workspaceTreeCacheMaxEntries)
@@ -558,7 +559,9 @@ func (s *State) save(p *Provider, m obj, status string, observation *Attention) 
 	s.saveSession(p, key, m, status, observation)
 }
 func (s *State) markNativeChange(provider, workspace, id string) {
-	if refresh := s.scopeLocks[provider+"~"+workspace]; refresh != nil && refresh.changed != nil {
+	scope := provider + "~" + workspace
+	s.scopeNews[scope]++
+	if refresh := s.scopeLocks[scope]; refresh != nil && refresh.changed != nil {
 		refresh.changed[id] = true
 	}
 }
@@ -566,8 +569,9 @@ func (s *State) markNativeChange(provider, workspace, id string) {
 // markNativeGone is markNativeChange for a session that was deleted: a list from
 // before does not bring it back.
 func (s *State) markNativeGone(provider, workspace, id string) {
-	if refresh := s.scopeLocks[provider+"~"+workspace]; refresh != nil && refresh.changed != nil {
-		refresh.changed[id], refresh.gone[id] = true, true
+	s.markNativeChange(provider, workspace, id)
+	if refresh := s.scopeLocks[provider+"~"+workspace]; refresh != nil && refresh.gone != nil {
+		refresh.gone[id] = true
 	}
 }
 func (s *State) saveSession(p *Provider, key string, m obj, status string, observation *Attention) {
@@ -664,7 +668,7 @@ func (s *State) reconcile(ctx context.Context, p *Provider, step *workStep) erro
 	var firstError error
 	for _, project := range projects {
 		for _, workspace := range project.Workspaces {
-			if err := s.reconcileProject(ctx, p.inWorkspace(project.ID, workspace)); err != nil && firstError == nil {
+			if err := s.refreshScope(ctx, p.inWorkspace(project.ID, workspace)); err != nil && firstError == nil {
 				firstError = err
 			}
 			step.moved()
@@ -672,10 +676,19 @@ func (s *State) reconcile(ctx context.Context, p *Provider, step *workStep) erro
 	}
 	return firstError
 }
-func (s *State) reconcileProject(ctx context.Context, p *Provider) error {
-	return s.refreshScope(ctx, p, false)
+
+// folderAt returns the folder at a path, or nil when there is none.
+func folderAt(path string) os.FileInfo {
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	return info
 }
-func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) error {
+
+// refreshScope brings the rows of the sessions of one Workspace up to date,
+// also when its folder is not there: a run in it goes on, asks and ends.
+func (s *State) refreshScope(ctx context.Context, p *Provider) error {
 	// Nothing of an untrusted Project is at this Provider, and nothing is
 	// asked of it there (see configTrust).
 	if p.configUntrusted() {
@@ -697,14 +710,7 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 	s.mu.Unlock()
 	lock.Lock()
 	defer lock.Unlock()
-	var directory os.FileInfo
-	if !strict {
-		var err error
-		directory, err = os.Stat(p.workspace)
-		if err != nil || !directory.IsDir() {
-			return nil
-		}
-	}
+	folder := folderAt(p.workspace)
 	s.mu.Lock()
 	if s.scopeLocks[scope] != lock {
 		s.mu.Unlock()
@@ -721,11 +727,6 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 	if err != nil {
 		s.syncWaiting(ctx, p, lock)
 		return err
-	}
-	for _, item := range list {
-		if p.sessionDirectory(object(item)) == "" {
-			return fmt.Errorf("native session list is missing a workspace")
-		}
 	}
 	asked := time.Now().UnixMilli()
 	active, err := p.activity(ctx)
@@ -746,65 +747,21 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 	shown := slices.DeleteFunc(slices.Clone(running), func(id string) bool { return !s.importAllows(p.workspaceID, p.ID, id) })
 	s.placeGlobalRequests(p, requests, shown, len(running)-len(shown))
 	s.mu.Unlock()
-	open := requests
-	if !strict {
-		asking := s.lateSessions(ctx, p, requests, list)
-		askers := s.classifyAttention(ctx, p, requests, asking)
-		open = s.answerForUser(ctx, p, lock, requests, askers, asking, generation)
-	}
+	asking := s.lateSessions(ctx, p, requests, list)
+	askers := s.classifyAttention(ctx, p, requests, asking)
+	open := s.answerForUser(ctx, p, lock, requests, askers, asking, generation)
 	pending, known := attentionCounts(open), requestsErr == nil
-	if !strict && errors.Is(requestsErr, errAttentionItems) {
+	if errors.Is(requestsErr, errAttentionItems) {
 		known = true // the others can be answered
 		if !lock.odd {
 			s.note("warn", "attention.unreadable", diagEvent{Provider: p.ID, Message: "Provider가 보낸 요청 중 읽을 수 없는 것이 있어 표시하지 못했습니다."})
 		}
 	}
 	lock.odd = requestsErr != nil
-	if strict {
-		if !known {
-			return fmt.Errorf("%s 대기 요청을 확인할 수 없습니다", p.ID)
-		}
-		// The active list can span projects; native session lists can be paginated.
-		// Resolve any active/pending ID missing from the list before unregistering.
-		indexed := map[string]bool{}
-		for _, v := range list {
-			indexed[str(object(v)["id"])] = true
-		}
-		work := map[string]bool{}
-		for id, status := range active {
-			if executing(status) {
-				work[id] = true
-			}
-		}
-		for id := range pending {
-			if id == globalSession {
-				return errors.New("어느 세션의 것인지 알 수 없는 입력 요청이 남아 있습니다.")
-			}
-			work[id] = true
-		}
-		for id := range work {
-			if indexed[id] {
-				continue
-			}
-			v, err := p.call(ctx, "GET", p.sessionPath(id), nil)
-			if err != nil {
-				return fmt.Errorf("진행 중인 세션 %s 확인 필요: %w", id, err)
-			}
-			m := object(p.unwrap(v))
-			if str(m["id"]) != id || p.sessionDirectory(m) == "" {
-				return fmt.Errorf("진행 중인 세션 %s의 작업 경로 확인 필요", id)
-			}
-			list = append(list, m)
-		}
-		s.classifyAttention(ctx, p, requests, list)
-	}
-	// An empty Native list for a path that moved while the request was in
-	// flight does not describe the registered workspace.
-	if directory != nil {
-		current, err := os.Stat(p.workspace)
-		if err != nil || !os.SameFile(directory, current) {
-			return nil
-		}
+	// A Native list for a path that moved while the request was in flight does
+	// not describe the registered workspace.
+	if now := folderAt(p.workspace); (now == nil) != (folder == nil) || now != nil && !os.SameFile(now, folder) {
+		return nil
 	}
 	s.mu.Lock()
 	if s.scopeLocks[scope] != lock {
@@ -818,10 +775,6 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 		}
 		c.lastSeen = time.Now().UnixMilli()
 	}
-	if strict && len(lock.changed) != 0 {
-		s.mu.Unlock()
-		return fmt.Errorf("실행 상태가 변경되어 다시 확인해야 합니다")
-	}
 	seen, missed := map[string]bool{}, false
 	for _, v := range list {
 		m := object(v)
@@ -831,10 +784,6 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 		id := str(m["id"])
 		key := p.ID + "~" + id
 		if !s.importAllows(p.workspaceID, p.ID, id) {
-			if strict && (executing(active[id]) || pending[id].Permissions+pending[id].Questions > 0) {
-				s.mu.Unlock()
-				return errors.New("연결하지 않은 Native 세션이 실행 중입니다.")
-			}
 			continue
 		}
 		seen[key] = true
@@ -854,7 +803,7 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 		}
 		if observed := active[id]; observed != "" {
 			status = observed
-			if ended := s.endedAs(p, m, asked); ended != "" && !strict {
+			if ended := s.endedAs(p, m, asked); ended != "" {
 				status = ended
 			}
 		} else if record := s.executions[key]; record != nil && record.tracker.cut() {
@@ -868,7 +817,8 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 		s.saveSession(p, key, m, status, &a)
 	}
 	for key, row := range s.sessions {
-		if row.Provider == p.ID && row.Workspace == p.workspaceID && !seen[key] && !lock.changed[row.Native] {
+		// What a list leaves out is no news while the folder is not there.
+		if folder != nil && row.Provider == p.ID && row.Workspace == p.workspaceID && !seen[key] && !lock.changed[row.Native] {
 			s.removeSession(key)
 		}
 	}
@@ -1182,7 +1132,7 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 				tick = (tick + 1) % idlePollTicks
 			}
 			for _, scope := range batch.scopes {
-				s.reconcileProject(ctx, scope)
+				s.refreshScope(ctx, scope)
 				step.moved()
 			}
 		}

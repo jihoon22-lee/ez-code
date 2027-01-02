@@ -31,8 +31,8 @@ for every version at once: a schedule due after the Daemon is stopped runs
 once after it starts again, one that repeats every five minutes too, and then
 is due five minutes later; one whose due time is more than two minutes
 before the start (moved there in the registry while the Daemon was down) is
-missed and not run; an unregister is refused while a schedule exists; and the
-schedules are deleted.
+missed and not run; leaving a Project waits for its Worktree and takes its
+schedules along; and the other schedules are deleted.
 """
 
 import contextlib
@@ -719,9 +719,8 @@ def check_restart_and_missed(ctx):
     )
 
 
-def refused_unregister(project, why):
-    code, data = daemon_request("/api/projects/" + quote(project["id"], safe=""), method="DELETE")
-    assert code == 409 and data.decode().strip() == why, (code, data.decode())
+def project_path(project):
+    return "/api/projects/" + quote(project["id"], safe="")
 
 
 def put_worktree_away(project):
@@ -736,18 +735,34 @@ def put_worktree_away(project):
     (now,) = (p for p in state["projects"] if p["id"] == project["id"])
     assert [w["id"] for w in now["workspaces"]] == [project["workspaces"][0]["id"]], now
     assert not [s["key"] for s in state["sessions"] if s["workspace"] == tree["workspace"]], tree
-    task = api("/api/projects/" + quote(project["id"], safe="") + "/tasks/1")
+    task = api(project_path(project) + "/tasks/1")
     assert task["status"] == "review" and ("workspace", tree["directory"]) in [(link["kind"], link["target"]) for link in task["links"]], task
 
 
 def check_unregister_and_delete(ctx):
+    kept = len(schedules())
     for provider in ctx.providers:
         project = ctx.projects[provider["id"]]
-        refused_unregister(project, "관리 Worktree를 회수한 뒤 등록을 해제하세요.")
+        mine = sorted("schedule:" + sid for sid, sc in schedules().items() if sc["project"] == project["id"])
+        found = api(project_path(project) + "/removal")
+        (block,) = found["blocks"]
+        assert block["kind"] == "worktree" and block["workspace"], block
+        assert mine and sorted(item["id"] for item in found["clears"]) == mine, (found, mine)
         put_worktree_away(project)
-        mine = [sid for sid, sc in schedules().items() if sc["project"] == project["id"]]
-        refused_unregister(project, f"예약 {len(mine)}개를 지운 뒤 등록을 해제하세요.")
-    print("unregister: refused while a schedule's Worktree is open, then while the project has schedules, with the count", flush=True)
+        found = api(project_path(project) + "/removal")
+        assert found["blocks"] == [] and len(found["clears"]) == len(mine), found
+        # A page of v0.14.2 cannot show what would go, so it is told.
+        code, data = daemon_request(project_path(project), method="DELETE")
+        assert code == 409 and f"예약 {len(mine)}개" in data.decode(), (code, data.decode())
+        # Nor does anything go that the user has not seen.
+        code, data = daemon_request(project_path(project) + "/removal", {"workspace": "", "clear": mine[1:]})
+        assert code == 409 and len(json.loads(data)["removal"]["clears"]) == len(mine), (code, data)
+    assert len(schedules()) == kept, "a refusal took schedules along"
+    # mine and project are of the last Provider now.
+    code, data = daemon_request(project_path(project) + "/removal", {"workspace": "", "clear": mine})
+    assert code == 204, (code, data)
+    assert len(schedules()) == kept - len(mine) and project["id"] not in {p["id"] for p in api("/api/state")["projects"]}
+    print("unregister: waits for a schedule's Worktree, says which schedules go, and takes along the ones the user saw", flush=True)
     for sid in list(schedules()):
         code, data = daemon_request(schedule_path(sid), method="DELETE")
         assert code == 204, (sid, code, data)

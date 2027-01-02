@@ -385,10 +385,43 @@ func registeredProjectDirectory(path string) (string, error) {
 // registration is what the user said about the path they register.
 type registration struct {
 	githubHost string // The server chosen by the user for a clone.
-	// trustConfig: they accept the repository's own OpenCode config.
-	trustConfig bool
+	trust      trusts
 	// confirmWide: they were told the path is a wide one and still want it.
 	confirmWide bool
+}
+
+// trusts is what the user said they accept of a repository's own settings for
+// its agents. What they were not asked about, or declined, is false: it leaves
+// the answer a Project has as it is.
+type trusts struct {
+	config bool // Project.ConfigTrusted
+	claude bool // Project.ConfigTrustClaude
+}
+
+// record writes the answers down with a Project.
+func (t trusts) record(tx *sql.Tx, project string) error {
+	var statements []string
+	if t.config {
+		// Said now, about every Provider that reads it.
+		statements = append(statements, "UPDATE projects SET config_trusted=1 WHERE id=?", "DELETE FROM config_trust_carried WHERE project=?")
+	}
+	if t.claude {
+		statements = append(statements, "INSERT OR IGNORE INTO config_trust_claude(project) VALUES(?)")
+	}
+	for _, statement := range statements {
+		if _, err := tx.Exec(statement, project); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// about is the answer that holds for what a Provider reads.
+func (t trusts) about(p *Provider) bool {
+	if p.Protocol == protocolClaude {
+		return t.claude
+	}
+	return t.config
 }
 
 // errWideProjectDirectory refuses a path that takes in far more than one
@@ -499,7 +532,7 @@ func (r *projectRegistry) register(id, path, repo string, said ...registration) 
 		return Project{}, err
 	}
 	defer tx.Rollback()
-	_, owner, _, err := r.registerWorkspaceTx(tx, id, path, repo, common, how.trustConfig)
+	_, owner, _, err := r.registerWorkspaceTx(tx, id, path, repo, common, how.trust)
 	if err != nil {
 		return Project{}, err
 	}
@@ -513,25 +546,14 @@ func (r *projectRegistry) register(id, path, repo string, said ...registration) 
 }
 
 // registerWorkspaceTx registers path as a workspace: of the Project that owns
-// its Git repository, or of a new Project. trustConfig is the user's word
-// that they accept the repository's own OpenCode config; it marks the owning
-// Project trusted, whether the Project is new or was there. Without it a new
-// Project starts untrusted and an existing one stays as it was.
-func (r *projectRegistry) registerWorkspaceTx(tx *sql.Tx, id, path, repository, common string, trustConfig bool) (workspaceID, ownerProjectID string, created bool, err error) {
-	trust := func() error {
-		if !trustConfig {
-			return nil
-		}
-		if _, err := tx.Exec("UPDATE projects SET config_trusted=1 WHERE id=?", ownerProjectID); err != nil {
-			return err
-		}
-		_, err := tx.Exec("DELETE FROM config_trust_carried WHERE project=?", ownerProjectID)
-		return err
-	}
+// its Git repository, or of a new Project. What the user accepted is said of
+// the owning Project, whether it is new or was there. Without it a new Project
+// starts untrusted and an existing one stays as it was.
+func (r *projectRegistry) registerWorkspaceTx(tx *sql.Tx, id, path, repository, common string, accepted trusts) (workspaceID, ownerProjectID string, created bool, err error) {
 	err = tx.QueryRow("SELECT id,project FROM workspaces WHERE directory=?", path).Scan(&workspaceID, &ownerProjectID)
 	if !errors.Is(err, sql.ErrNoRows) {
 		if err == nil {
-			err = trust()
+			err = accepted.record(tx, ownerProjectID)
 		}
 		return workspaceID, ownerProjectID, false, err
 	}
@@ -546,7 +568,7 @@ VALUES(?,?,?,?,(SELECT COALESCE(MAX(sort_order),-1)+1 FROM projects))`, id, file
 			return "", "", false, err
 		}
 	}
-	if err = trust(); err != nil {
+	if err = accepted.record(tx, ownerProjectID); err != nil {
 		return "", "", false, err
 	}
 	workspaceID = "ws-" + id
@@ -656,6 +678,10 @@ func (r *projectRegistry) unlink(id string, checked ...Workspace) error {
 				return err
 			}
 		}
+	}
+	// Nothing is left to run what waits, a prompt or a schedule.
+	if err = dropWaiting(tx, id, ""); err != nil {
+		return err
 	}
 	// An A2A token never outlives its Project, and does not hold it back.
 	if _, err = tx.Exec("DELETE FROM a2a_tokens WHERE project=?", id); err != nil {
@@ -811,10 +837,11 @@ func (s *State) projectRoutes(mux *http.ServeMux, ctx context.Context) {
 		var in struct {
 			Directory, Repository, GitHubHost string
 			UseGitHubLogin                    bool
-			// Trust and ConfirmWide are what the user answered in the
-			// registration dialog (see registration). A client that does not
-			// know the questions registers an untrusted Project.
-			Trust, ConfirmWide bool
+			// What the user answered in the registration dialog (see
+			// registration). A client that does not know the questions
+			// registers an untrusted Project, and one that only knows Trust
+			// has not asked about Claude Code.
+			Trust, TrustClaude, ConfirmWide bool
 		}
 		if !input(w, r, &in) {
 			return
@@ -823,7 +850,7 @@ func (s *State) projectRoutes(mux *http.ServeMux, ctx context.Context) {
 			http.Error(w, "등록 방식을 선택하세요.", 400)
 			return
 		}
-		how := registration{trustConfig: in.Trust, confirmWide: in.ConfirmWide, githubHost: in.GitHubHost}
+		how := registration{trust: trusts{in.Trust, in.TrustClaude}, confirmWide: in.ConfirmWide, githubHost: in.GitHubHost}
 		var p Project
 		var err error
 		if in.Directory != "" {

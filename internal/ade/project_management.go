@@ -268,16 +268,8 @@ func (r *projectRegistry) updateProject(id string, patch projectPatch, catalogs 
 	if err != nil {
 		return Project{}, err
 	}
-	// The user's answer, given now, about every Provider.
-	if patch.ConfigTrusted.set && patch.ConfigTrusted.value {
-		if _, err = tx.Exec("DELETE FROM config_trust_carried WHERE project=?", id); err != nil {
-			return Project{}, err
-		}
-	}
-	if patch.ConfigTrustClaude.set && patch.ConfigTrustClaude.value {
-		if _, err = tx.Exec("INSERT OR IGNORE INTO config_trust_claude(project) VALUES(?)", id); err != nil {
-			return Project{}, err
-		}
+	if err = (trusts{patch.ConfigTrusted.value, patch.ConfigTrustClaude.value}).record(tx, id); err != nil {
+		return Project{}, err
 	}
 	if patch.AutoUnknown.set {
 		if err = saveAccess(context.Background(), tx, time.Now().UnixMilli(), id, accessUnknown, ""); err != nil {
@@ -287,10 +279,11 @@ func (r *projectRegistry) updateProject(id string, patch projectPatch, catalogs 
 	return commitProject(tx, id)
 }
 
-// createProjectDirectory makes a new folder and registers it. trustConfig is
-// asked here as well: the folder is empty, but OpenCode also reads the config
-// of the folders above it, and those may be a checkout nobody looked at.
-func (r *projectRegistry) createProjectDirectory(path string, trustConfig bool) (Project, error) {
+// createProjectDirectory makes a new folder and registers it. What the user
+// accepts is asked here as well: the folder is empty, but the agents also read
+// the settings of the folders above it, and those may be a checkout nobody
+// looked at.
+func (r *projectRegistry) createProjectDirectory(path string, accepted trusts) (Project, error) {
 	if !filepath.IsAbs(path) {
 		return Project{}, errors.New("새 폴더의 절대 경로를 입력하세요.")
 	}
@@ -333,7 +326,7 @@ func (r *projectRegistry) createProjectDirectory(path string, trustConfig bool) 
 		}
 	}()
 	id := token()[:24]
-	_, owner, _, err := r.registerWorkspaceTx(tx, id, path, "", "", trustConfig)
+	_, owner, _, err := r.registerWorkspaceTx(tx, id, path, "", "", accepted)
 	if err != nil {
 		return Project{}, err
 	}
@@ -389,7 +382,7 @@ func (r *projectRegistry) attachWorkspace(id, path string, confirmWide bool) (Pr
 		}
 	}
 	// A worktree of the Project's repository follows the Project's trust.
-	_, owner, _, err := r.registerWorkspaceTx(tx, token()[:24], path, "", common, false)
+	_, owner, _, err := r.registerWorkspaceTx(tx, token()[:24], path, "", common, trusts{})
 	if err != nil {
 		return Project{}, err
 	}
@@ -404,7 +397,9 @@ func (r *projectRegistry) attachWorkspace(id, path string, confirmWide bool) (Pr
 	return project, err
 }
 
-func (r *projectRegistry) detachWorkspace(id, workspaceID string) (Project, error) {
+// detachWorkspace takes one Workspace out of a Project, and with it what also
+// deletes of it.
+func (r *projectRegistry) detachWorkspace(id, workspaceID string, also ...func(tx *sql.Tx, project, workspace string) error) (Project, error) {
 	tx, err := r.db.Begin()
 	if err != nil {
 		return Project{}, err
@@ -448,6 +443,11 @@ func (r *projectRegistry) detachWorkspace(id, workspaceID string) (Project, erro
 	}
 	if _, err = tx.Exec("DELETE FROM project_boundary_grants WHERE target=? AND workspace=?", id, workspaceID); err != nil {
 		return Project{}, err
+	}
+	for _, drop := range also {
+		if err = drop(tx, id, workspaceID); err != nil {
+			return Project{}, err
+		}
 	}
 	if _, err = tx.Exec("DELETE FROM workspaces WHERE project=? AND id=?", id, workspaceID); err != nil {
 		return Project{}, err
@@ -511,13 +511,13 @@ func (s *State) projectManagementRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /api/projects/new", func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
-			Directory string
-			Trust     bool
+			Directory          string
+			Trust, TrustClaude bool
 		}
 		if !input(w, r, &request) {
 			return
 		}
-		project, err := s.registry.createProjectDirectory(request.Directory, request.Trust)
+		project, err := s.registry.createProjectDirectory(request.Directory, trusts{request.Trust, request.TrustClaude})
 		writeProject(w, project, err)
 	})
 	mux.HandleFunc("POST /api/projects/{project}/workspaces", func(w http.ResponseWriter, r *http.Request) {

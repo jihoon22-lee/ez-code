@@ -46,6 +46,9 @@ const (
 	// A registration of a home folder, a folder above it or a system folder
 	// that the user has not confirmed (errWideProjectDirectory, 409).
 	codeProjectPathWide = "project-path-wide"
+	// A removal of a Project that found something the user was not shown, or
+	// something that has to end first (409); the list comes with it.
+	codeRemovalChanged = "removal-changed"
 	// A turn refused because the session's Project boundary rules could not
 	// be written or read back (errProjectScopeUnverified, 409).
 	codeProjectScopeUnverified = "project-scope-unverified"

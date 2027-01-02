@@ -1,7 +1,7 @@
 // What the repository brings along and the user trusted, and how that is taken back.
 import { useState } from "react";
 import { api, ApiError } from "../../lib/api";
-import type { TrustQuestion } from "../../lib/project-trust";
+import type { TrustKind } from "../../lib/project-trust";
 import { CLAUDE_CODE } from "../../lib/provider-protocols";
 import type { Project } from "../../lib/types";
 import { useAppStore } from "../../store/app-store";
@@ -11,14 +11,14 @@ import { FormError } from "../../ui/form";
 import { Button } from "../../ui/primitives";
 import { Group, Row } from "./SettingsFrame";
 
-const PARTS: Record<TrustQuestion, { title: string; detail: string }> = {
+const PARTS: Record<TrustKind, { title: string; detail: string }> = {
   repository: { title: "에이전트 설정", detail: "플러그인, MCP 서버, 권한 규칙을 신뢰합니다." },
   claude: { title: "Claude Code 설정", detail: "Hook, MCP 서버, 권한 규칙, 에이전트와 스킬을 신뢰합니다." },
 };
 
 export function RepositoryTrust({ project }: { project: Project }) {
   // What it says stays while the dialog closes.
-  const [kind, setKind] = useState<TrustQuestion>("repository");
+  const [kind, setKind] = useState<TrustKind>("repository");
   const [open, setOpen] = useState(false);
   const trusted = (["repository", "claude"] as const).filter((k) => (k === "claude" ? project.configTrustClaude : project.configTrusted));
   if (trusted.length === 0 && !open) return null;
@@ -36,7 +36,7 @@ export function RepositoryTrust({ project }: { project: Project }) {
   );
 }
 
-function Withdrawal({ project, kind, onClose }: { project: Project; kind: TrustQuestion; onClose: () => void }) {
+function Withdrawal({ project, kind, onClose }: { project: Project; kind: TrustKind; onClose: () => void }) {
   const providers = useAppStore((s) => s.providers);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");

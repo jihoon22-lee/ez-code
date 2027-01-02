@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,6 +62,8 @@ type nativeRecordFile struct {
 	// PIDs and start times mean nothing after a reboot.
 	Boot      string          `json:"boot"`
 	Processes []nativeProcess `json:"processes"`
+	// Unread is nativeRecords.unread for the Daemons that follow.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // nativeRecords is the record of the Native processes this Daemon started.
@@ -71,6 +74,9 @@ type nativeRecords struct {
 	path string
 	boot string
 	list []nativeProcess
+	// unread: what an earlier Daemon wrote down could not be used, so a process
+	// of it may run that no one ended. Set before anything is started.
+	unread bool
 }
 
 // nativeRecordsKey carries the record in the Daemon's context to wherever a
@@ -141,27 +147,70 @@ func carriesProfile(pid int, profile string) bool {
 	})
 }
 
-// groupMembers lists the processes whose process group is pgid.
-func groupMembers(pgid int) []int {
+func processIDs() ([]int, error) {
 	entries, err := os.ReadDir(procRoot)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	var members []int
+	var pids []int
 	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil {
+		if pid, err := strconv.Atoi(entry.Name()); err == nil {
+			pids = append(pids, pid)
+		}
+	}
+	slices.Sort(pids)
+	return pids, nil
+}
+
+// groupMembers lists the processes whose process group is pgid.
+func groupMembers(pgid int) []int {
+	pids, _ := processIDs()
+	return slices.DeleteFunc(pids, func(pid int) bool {
+		pgrp, _, ok := procStat(pid)
+		return !ok || pgrp != pgid
+	})
+}
+
+// profileCarriers lists the processes that carry a Provider's profile: its own,
+// and all that its agents started, whatever group those are in by now.
+func profileCarriers(profile string) ([]int, error) {
+	pids, err := processIDs()
+	return slices.DeleteFunc(pids, func(pid int) bool { return !carriesProfile(pid, profile) }), err
+}
+
+// leftCommand is a process group that works in a folder, by its leader or else
+// its first process there.
+type leftCommand struct {
+	pid  int
+	line string
+}
+
+func commandsAmong(pids []int, workspaces []Workspace) (found []leftCommand) {
+	first := map[int]int{} // by process group
+	for _, pid := range pids {
+		directory, err := os.Readlink(filepath.Join(procRoot, strconv.Itoa(pid), "cwd"))
+		// The kernel adds this to the name of a folder that was deleted since.
+		before := strings.TrimSuffix(directory, " (deleted)")
+		group, _, runs := procStat(pid)
+		if err != nil || !runs || !insideWorkspaces(directory, workspaces) && !insideWorkspaces(before, workspaces) {
 			continue
 		}
-		if pgrp, _, ok := procStat(pid); ok && pgrp == pgid {
-			members = append(members, pid)
+		// PIDs start over when they run out: a leader can have a higher one than
+		// what it started.
+		if _, known := first[group]; !known || pid == group {
+			first[group] = pid
 		}
 	}
-	return members
+	for _, pid := range slices.Sorted(maps.Values(first)) {
+		raw, _ := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "cmdline"))
+		line := strings.Join(strings.Fields(strings.ReplaceAll(string(raw), "\x00", " ")), " ")
+		found = append(found, leftCommand{pid, visibleText(line)})
+	}
+	return found
 }
 
 func (r *nativeRecords) save() error {
-	data, err := json.Marshal(nativeRecordFile{Boot: r.boot, Processes: r.list})
+	data, err := json.Marshal(nativeRecordFile{Boot: r.boot, Processes: r.list, Unread: r.unread})
 	if err != nil {
 		return err
 	}
@@ -360,6 +409,12 @@ func (r *nativeRecords) reaped(pid int, start string) {
 	}
 }
 
+// lost reports whether a process of an earlier Daemon may still run because this
+// one could not tell which to end.
+func (r *nativeRecords) lost() bool {
+	return r != nil && r.unread
+}
+
 // openNativeRecords ends what an earlier Daemon of this instance left
 // running and starts this Daemon's record. The caller holds daemon.lock, so
 // no other Daemon is using the record or the processes in it.
@@ -377,14 +432,18 @@ func openNativeRecords(root string) *nativeRecords {
 		return r
 	case err != nil:
 		log.Printf("could not read the Native process record, nothing is ended: %v", err)
+		r.unread = true
 		return r
 	}
 	var earlier nativeRecordFile
 	if err := json.Unmarshal(raw, &earlier); err != nil {
 		log.Printf("the Native process record is not readable, nothing is ended: %v", err)
-	} else if r.boot == "" || earlier.Boot != r.boot {
-		// Another boot (or one that cannot be told): the PIDs are not ours.
-	} else {
+		r.unread = true
+	} else if r.boot == "" || earlier.Boot == "" {
+		// The PIDs may be those of another boot.
+		r.unread = earlier.Unread || len(earlier.Processes) > 0
+	} else if earlier.Boot == r.boot {
+		r.unread = earlier.Unread
 		// Together: each group may take a few seconds, and the launcher is
 		// waiting for this Daemon to answer.
 		var ending sync.WaitGroup

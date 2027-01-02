@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { componentFixture, input, pending, session, type Call } from "../../../tests/component-fixture";
+import { componentFixture, input, pending, project, provider, session, type Call } from "../../../tests/component-fixture";
+import { PROJECT_TRUST_FEATURE } from "../../lib/project-trust";
 import { useAppStore } from "../../store/app-store";
 import { progressArrived } from "../../store/progress";
 import { useToasts } from "../../store/toast-store";
@@ -18,6 +19,7 @@ const list = { timezone: "Asia/Seoul", offset: 540, now: clock, schedules: [sche
 let reply: (call: Call) => unknown;
 // All actions end at this fixture. Nothing is scheduled outside the component.
 const { button, click, render, get, calls, writes } = componentFixture(req => {
+  if (req.method === "PATCH" && req.url === "/api/projects/p") return { ...project, ...req.body };
   if (!req.url.startsWith("/api/schedules")) return;
   return reply(req);
 });
@@ -174,6 +176,28 @@ it("honours the session target and never posts an empty message", async () => {
   await input(get<HTMLInputElement>('input[placeholder*="메시지 첫 줄"]'), "대상 확인");
   await click(button("예약 만들기", dialog()));
   expect(writes()[0]).toMatchObject({ method: "POST", url: "/api/schedules", body: { text: "새 확인", session: session.key, title: "대상 확인" } });
+});
+
+it("says that every run would fail without the trust, takes it there, and saves either way", async () => {
+  const claude = { ...provider, id: "cc", name: "Claude Code", protocol: "claude-code", lifecycle: "stopped" as const };
+  useAppStore.setState({ features: [PROJECT_TRUST_FEATURE], projects: [{ ...project, configTrusted: false }], providers: [provider, claude] });
+  const notice = () => document.querySelector<HTMLElement>("[data-project-trust=notice]");
+  await render(<SchedulesView />);
+  await click("예약 만들기");
+  // For a new session by what is chosen, for one that is there by where it is.
+  expect(notice()?.dataset.trustQuestion).toBe("both");
+  await click("기존 세션");
+  expect(notice()).toBeNull();
+  const field = get<HTMLSelectElement>('[aria-label="세션 선택"]');
+  await act(async () => { field.value = session.key; field.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(notice()?.dataset.trustQuestion).toBe("both");
+  await input(message(), "변경을 확인해 줘");
+  expect(button("예약 만들기", dialog()).disabled).toBe(false);
+  await click("저장소 설정 신뢰");
+  expect(notice()).toBeNull();
+  await click(button("예약 만들기", dialog()));
+  expect(writes().map(c => [c.method, c.url])).toEqual([["PATCH", "/api/projects/p"], ["POST", "/api/schedules"]]);
+  expect(writes()[0].body).toEqual({ configTrusted: true, configTrustClaude: true });
 });
 
 it("notifies a stale edit and does not show native controls after the provider goes offline", async () => {

@@ -5,6 +5,7 @@ import { componentFixture, input, key, pending, project, provider, session, type
 import { PROJECT_TRUST_FEATURE, REGISTRATION_CONTROLS } from "../../lib/project-trust";
 import type { ProjectPart } from "../../lib/settings-parts";
 import type { Project } from "../../lib/types";
+import type { ProjectRemoval } from "../../lib/wire.gen";
 import { useAppStore } from "../../store/app-store";
 import { editorBuffers } from "../../store/editor-buffers";
 import { useToasts } from "../../store/toast-store";
@@ -213,19 +214,74 @@ it("accepts another browser choosing an identical name", async () => {
 });
 
 // The folders.
-it("preserves an unsaved file when its folder cannot be taken out", async () => {
+const removal = (over: Partial<ProjectRemoval> = {}): ProjectRemoval => ({ blocks: [], clears: [], grants: 0, ...over });
+const terminal = { id: "terminal:1", kind: "terminal", title: "/fixture" } as const;
+/** What the Daemon finds about taking a folder out, and what it answers when that is asked for. */
+const removes = (look: unknown, end: () => unknown = () => new Response(null, { status: 204 })) => {
+  answer = ({ method }) => (method === "POST" ? end() : look);
+};
+const takesOut = () => click("main · fixture 연결 해제");
+
+it("takes a folder out without a question where nothing is in the way or would be lost", async () => {
+  const look = pending<unknown>();
+  removes(look.promise);
+  await open("paths");
+  await takesOut();
+  expect(button("main · fixture 연결 해제").textContent).toBe("확인하는 중…");
+  expect(button("review · branch 연결 해제").disabled).toBe(true);
+  expect(calls.at(-1)!.url).toBe("/api/projects/p/removal?workspace=w");
+  await act(async () => look.resolve(removal()));
+  expect(writes()).toHaveLength(1);
+  expect(writes()[0]).toMatchObject({ url: "/api/projects/p/removal", method: "POST", body: { workspace: "w", clear: [] } });
+  expect(said()).toMatchObject({ title: "작업 경로의 연결을 해제했습니다" });
+  expect(useUI.getState()).toMatchObject({ mainView: "project", flowDialog: null });
+  expect(button("main · fixture 연결 해제").textContent).toBe("연결 해제");
+});
+
+it("asks about everything else with what was found, and about what nobody could look at", async () => {
+  const asks = (look?: ProjectRemoval) => {
+    expect(useUI.getState().flowDialog).toEqual({ kind: "removal", project: "p", workspace: "w", look });
+    useUI.getState().setFlowDialog(null);
+  };
+  await open("paths");
+  for (const look of [removal({ grants: 1 }), removal({ clears: [terminal] }), removal({ blocks: [{ kind: "session", title: "일정", reason: "실행 중" }] })]) {
+    removes(look);
+    await takesOut();
+    asks(look);
+  }
+  removes(new Response("서버 오류", { status: 500 }));
+  await takesOut();
+  asks();
   editorBuffers.select("w", "changed.ts");
   editorBuffers.loaded("w", { path: "changed.ts", content: "old", size: 3 });
   editorBuffers.edit("w", "changed.ts", "new");
-  answer = ({ method }) => (method === "DELETE" ? new Response("작업 중", { status: 409 }) : { grants: 0 });
-  await open("paths");
-  await click("main · fixture 연결 해제");
-  expect(dialog()!.textContent).toContain("changed.ts");
+  removes(removal());
+  await takesOut();
+  asks(removal());
   expect(writes()).toHaveLength(0);
-  await click(button("연결 해제", dialog()!));
-  expect(writes()[0]).toMatchObject({ url: "/api/projects/p/workspaces/w", method: "DELETE" });
+});
+
+it("asks too when something came in between, and says a refusal", async () => {
+  removes(removal(), () => Response.json({ message: "달라짐", removal: removal({ clears: [terminal] }) }, { status: 409, headers: { "Ez-Error": "removal-changed" } }));
+  await open("paths");
+  await takesOut();
+  expect(useUI.getState().flowDialog).toMatchObject({ kind: "removal", workspace: "w", look: { clears: [terminal] } });
+  useUI.getState().setFlowDialog(null);
+  removes(removal(), () => new Response("작업 중", { status: 409 }));
+  await takesOut();
+  expect(useUI.getState().flowDialog).toBeNull();
   expect(said()).toMatchObject({ kind: "error", title: "연결을 해제하지 못했습니다", detail: "작업 중" });
-  expect(editorBuffers.get("w")?.buffer).toBe("new");
+});
+
+it("leaves a folder where it is when the settings are left before it was looked at", async () => {
+  const look = pending<unknown>();
+  removes(look.promise);
+  await open("paths");
+  await takesOut();
+  await act(async () => at("paths", another.id));
+  await act(async () => look.resolve(removal({ clears: [terminal] })));
+  expect(useUI.getState().flowDialog).toBeNull();
+  expect(writes()).toHaveLength(0);
 });
 
 it("offers the last folder no way out, and each one its menu", async () => {
@@ -249,7 +305,8 @@ it("binds a wide-folder confirmation to the submitted path", async () => {
   expect(button("추가").disabled).toBe(true);
   expect(folder().readOnly).toBe(true);
   await act(async () => { wait.resolve(new Response("확인 필요", { status: 409, headers: { "Ez-Error": "project-path-wide" } })); });
-  expect(get('[data-project-wide="confirm"]')).toBeTruthy();
+  expect(get("[data-project-wide]").textContent).toContain("확인 필요");
+  expect(button("그대로 추가")).toBeTruthy();
   await input(folder(), "/work/topic");
   answer = () => ({ ...own, workspaces: [...own.workspaces, { id: "t", host: "h", directory: "/work/topic" }] });
   await click("추가");
@@ -273,70 +330,37 @@ it("attaches a real Worktree to this project only and asks before registering a 
   await click("추가");
   expect(writes()).toHaveLength(2);
   expect(folder().value).toBe("/clone");
-  expect(text()).toContain("별도 프로젝트로 등록");
+  expect(text()).toContain("별도 프로젝트로 등록할 수 있습니다");
+  expect(text()).toContain("이 저장소의 에이전트 설정을 신뢰하나요?");
   await click("취소");
   expect(writes()).toHaveLength(2);
   await click("추가");
-  await click("별도 프로젝트로 등록");
-  expect(writes().at(-1)).toMatchObject({ url: "/api/projects", body: { directory: "/clone", trust: false } });
+  await click("신뢰하고 등록");
+  expect(writes().at(-1)).toMatchObject({ url: "/api/projects", body: { directory: "/clone", trust: true } });
   expect(said()).toMatchObject({ title: "‘도구’에 별도 등록했습니다", detail: "/clone" });
 });
 
-it("asks before consents go with a folder, and not where nothing is lost", async () => {
-  answer = ({ url }) => ({ grants: url.endsWith("workspace=w") ? 1 : 3 });
+it("says in both answers that a wide folder is registered as it is", async () => {
+  answer = ({ url, body }) => {
+    if (url === "/api/projects/p/workspaces") return new Response("별도 저장소", { status: 400, headers: { "Ez-Error": "workspace-separate-project" } });
+    return body.confirmWide ? { ...another, workspaces: [{ id: "q1", host: "h", directory: "/home/dev" }] }
+      : new Response("홈 폴더 전체입니다", { status: 409, headers: { "Ez-Error": "project-path-wide" } });
+  };
   await open("paths");
-  await click("main · fixture 연결 해제");
-  expect(dialog()!.textContent).toContain("허락 1건");
-  await click(button("취소", dialog()!));
-  await act(async () => at("remove"));
-  await click("등록 해제");
-  expect(dialog()!.textContent).toContain("허락 3건");
-  expect(dialog()!.textContent).toContain("처음처럼 묻습니다");
-  await click(button("취소", dialog()!));
-  expect(writes()).toEqual([]);
-  answer = () => ({ grants: 0 });
-  await act(async () => at("paths"));
-  await click("main · fixture 연결 해제");
-  expect(calls.map((call) => call.url)).toContain("/api/boundary/removal-impact?project=p&workspace=w");
-  expect(writes()[0]?.url).toBe("/api/projects/p/workspaces/w");
+  await input(folder(), "/home/dev");
+  await click("추가");
+  await click("신뢰하지 않고 등록");
+  expect(get("[data-project-wide]").textContent).toContain("홈 폴더 전체입니다");
+  await click("신뢰하지 않고 그대로 등록");
+  expect(writes().slice(1).map((c) => c.body)).toEqual([{ directory: "/home/dev", trust: false }, { directory: "/home/dev", trust: false, confirmWide: true }]);
+  expect(said()).toMatchObject({ title: "‘도구’에 별도 등록했습니다" });
 });
 
 // Taking the Project off the list.
-it("lists unsaved files before it unregisters, and stays when that is refused", async () => {
-  editorBuffers.select("w", "changed.ts");
-  editorBuffers.loaded("w", { path: "changed.ts", content: "old", size: 3 });
-  editorBuffers.edit("w", "changed.ts", "new");
-  answer = ({ method }) => (method === "DELETE" ? new Response("작업 중", { status: 409 }) : { grants: 0 });
+it("leads to the one dialog about the end of a registration", async () => {
   await open("remove");
   await click("등록 해제");
-  expect(dialog()!.textContent).toContain("프로젝트 등록 해제");
-  expect(dialog()!.textContent).toContain("changed.ts");
-  expect(writes()).toHaveLength(0);
-  await click(button("등록 해제", dialog()!));
-  expect(writes()[0]).toMatchObject({ url: "/api/projects/p", method: "DELETE" });
-  expect(useUI.getState()).toMatchObject({ mainView: "project", projectShown: { id: "p", part: "remove" } });
-  expect(said()).toMatchObject({ title: "등록 해제 차단됨", detail: "작업 중" });
-});
-
-it("returns to the overview only after the server confirms removal", async () => {
-  const gone = pending<unknown>();
-  answer = ({ method }) => (method === "DELETE" ? gone.promise : { grants: 0 });
-  await open("remove");
-  await click("등록 해제");
-  await click(button("등록 해제", dialog()!));
-  expect(useUI.getState().mainView).toBe("project");
-  await act(async () => { gone.resolve({}); });
-  expect(writes().map((c) => c.url)).toEqual(["/api/projects/p"]);
-  expect(useUI.getState().mainView).toBe("overview");
-});
-
-it("closes a pending removal confirmation with the Project it is about", async () => {
-  answer = () => ({ grants: 0 });
-  await open("remove");
-  await click("등록 해제");
-  expect(dialog()).toBeTruthy();
-  await act(async () => at("remove", another.id));
-  expect(dialog()).toBeNull();
+  expect(useUI.getState().flowDialog).toEqual({ kind: "removal", project: "p" });
   expect(writes()).toHaveLength(0);
 });
 

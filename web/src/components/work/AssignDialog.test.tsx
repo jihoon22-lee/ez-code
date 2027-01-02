@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { componentFixture, input, pending, provider, type Call } from "../../../tests/component-fixture";
+import { componentFixture, input, pending, project, provider, type Call } from "../../../tests/component-fixture";
 import type { AgentPreset } from "../../lib/presets";
+import { PROJECT_TRUST_FEATURE } from "../../lib/project-trust";
 import { rememberedChoice } from "../../lib/session-choice";
 import { useAppStore } from "../../store/app-store";
 import { useToasts } from "../../store/toast-store";
@@ -78,6 +79,24 @@ it("goes on with the first try after a lost answer, and begins a new one after a
   expect(again).toBe(first);
   expect(other).not.toBe(first);
   expect(onClose).not.toHaveBeenCalled();
+});
+
+it("takes the trust that is missing where the task is given, for every agent at once", async () => {
+  const claude = { ...provider, id: "cc", name: "Claude Code", protocol: "claude-code" };
+  useAppStore.setState({
+    features: [PROJECT_TRUST_FEATURE],
+    projects: [{ ...project, configTrusted: false }],
+    providers: [{ ...provider, storageScope: "store" }, claude],
+  });
+  answer = ({ method }) => (method === "PATCH" ? { ...project, configTrusted: true, configTrustClaude: true } : assigned());
+  await show();
+  expect(get("[data-project-trust=notice]").dataset.trustQuestion).toBe("both");
+  expect(button("맡기기").disabled).toBe(true);
+  await click("저장소 설정 신뢰");
+  expect(writes()).toMatchObject([{ method: "PATCH", url: "/api/projects/p", body: { configTrusted: true, configTrustClaude: true } }]);
+  expect(document.querySelector("[data-project-trust=notice]")).toBeNull();
+  await click("맡기기");
+  expect(writes().at(-1)?.url).toContain("/tasks/t1/assign");
 });
 
 it("begins with the session that has the task", async () => {
