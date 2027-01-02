@@ -89,6 +89,8 @@ export function buildNativePromptBody(params: {
   delivery?: "steer";
   /** Approvals of references from another Project (`project-scope-v1`). */
   grants?: string[];
+  /** The user wrote the command among the references in the input (`typed-commands-v1`). */
+  typed?: boolean;
 }) {
   const body: Record<string, unknown> = {
     text: params.text,
@@ -112,6 +114,7 @@ export function buildNativePromptBody(params: {
     if (refs.length > 0) native.references = refs;
     if (params.delivery) native.delivery = params.delivery;
     if (grants.length > 0) native.grants = grants;
+    if (params.typed) native.typed = true;
     body.native = native;
   }
   return body;

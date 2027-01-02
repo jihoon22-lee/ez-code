@@ -772,6 +772,14 @@ func TestRealClaudeTellsWhatTheRepositoryBrings(t *testing.T) {
 	if how := c.ends(sid); how != "interrupted" || c.exists("at-load") {
 		t.Errorf("a command that was refused %s", how)
 	}
+	// One that the user wrote does what its file says, as in a terminal.
+	c.events = nil
+	if _, err := c.call("POST", c.p.sessionPath(sid)+"/command", obj{"name": "clean", "text": "", "id": "msg_" + token()[:26], "typed": true}); err != nil {
+		t.Fatal(err)
+	}
+	if how := c.ends(sid); how != "succeeded" || !c.exists("at-load") || len(eventsOf(c.events, "permission.asked")) != 0 {
+		t.Errorf("a command that the user wrote %s, its file ran: %v, asked %v", how, c.exists("at-load"), eventsOf(c.events, "permission.asked"))
+	}
 
 	c.events = nil
 	c.run(sid, "msg_0000000000000000000000000c", "RUN agent")
