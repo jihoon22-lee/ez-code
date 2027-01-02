@@ -34,6 +34,9 @@ The progress suite (scripts/progress-test.py) adds:
 The flow suite (scripts/flow-test.py) adds:
 
   fix        writes FIX_FILE as FIXES has it under the nonce, then the answer
+  borrow     reads the file whose path the nonce is, then the answer with the
+             word that follows it
+  print      the same with a shell command
 
 Any other request (a title, a summary) gets a short plain answer. Tools are
 called by the names and parameters the request offers (`tools`), the way
@@ -55,7 +58,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MARKER = "ez-journey"
 SCENARIOS = ("plain", "reasoning", "approval", "parallel", "edit", "long", "slow", "slowthink", "slowtool", "sleep",
-             "work", "delegate", "hand", "linger", "errand", "todo", "planned", "ask", "refuse", "fix")
+             "work", "delegate", "hand", "linger", "errand", "todo", "planned", "ask", "refuse", "fix", "borrow", "print")
 REPLY = "The journey fixture finished."
 REASONING = ("Thinking about the journey: ", "the files are in place, ", "so the answer can follow.")
 EDIT_FILE = "journey.txt"
@@ -181,12 +184,12 @@ class _Handler(BaseHTTPRequestHandler):
             fn = tool.get("function") or {}
             if fn.get("name"):
                 tools[fn["name"]] = fn.get("parameters") or {}
-        scenario, nonce, cap = None, "", None
+        scenario, nonce, told, cap = None, "", "", None
         for word_index, word in enumerate(latest.split()):
             if word == MARKER:
                 rest = latest.split()[word_index + 1 :]
                 if rest and rest[0] in SCENARIOS:
-                    scenario, nonce = rest[0], "".join(rest[1:2])
+                    scenario, nonce, told = rest[0], "".join(rest[1:2]), "".join(rest[2:3])
                     for token in rest[1:]:
                         if token.startswith("cap="):
                             try:
@@ -248,6 +251,11 @@ class _Handler(BaseHTTPRequestHandler):
             calls = [call(QUESTION_TOOLS, {"questions": [QUESTION]})]
         elif scenario == "fix" and results == 0 and nonce in FIXES:
             calls = [call(WRITE_TOOLS, {"path": FIX_FILE, "content": FIXES[nonce]})]
+        elif scenario in ("borrow", "print"):
+            text = f"{REPLY} {told}"
+            if results == 0:
+                calls = [call(READ_TOOLS, {"path": nonce}) if scenario == "borrow" else
+                         call(SHELL_TOOLS, {"command": f"cat {nonce}", "description": "Print a file"})]
         elif scenario == "refuse":
             self._json({"error": {"message": REFUSAL, "type": "invalid_request_error"}}, 400)
             return

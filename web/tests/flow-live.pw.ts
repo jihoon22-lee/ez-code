@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
-import { openSessionMenu } from "./session-page";
+import { atRest, openSessionMenu } from "./session-page";
 import { openSettings } from "./settings-page";
 
 // From a task to its merged pull request with the screens alone, on a desktop
@@ -24,8 +24,9 @@ interface Live {
   /** What CI says of the second go. */
   says: string;
   projects: Record<"desktop" | "mobile", { id: string; name: string; repository: string }>;
-  /** Names of the Projects whose session starts on the new-session screen. */
+  /** Names of the Projects whose session starts on the new-session screen, and a file of another one that it needs. */
   lines: Record<"desktop" | "mobile", string>;
+  other: { name: string; file: string };
   /** Names of the Projects with Git hooks, and what these print before a commit and of a push they refuse. */
   hooks: { projects: Record<"desktop" | "mobile", string>; looks: string; says: string };
 }
@@ -99,7 +100,7 @@ for (const [size, viewport] of [
       await press("git.corp.example 연결 확인");
       await expect(page.getByText("gh 로그인 확인 완료", { exact: true })).toBeVisible();
       await look("0-github-server");
-      await press("전체 프로젝트로 이동");
+      await press("ez-code, 전체 프로젝트로 이동");
     }
 
     // ez-code asks GitHub every two minutes; the user need not wait for that.
@@ -303,14 +304,16 @@ for (const [size, viewport] of [
     await look("17-conversation");
   });
 
-  test(`${size}: 새 Worktree에서 시작해, 대화 위의 한 줄이 알려 주는 대로 커밋에서 병합과 정리까지 간다`, async ({ page }) => {
+  test(`${size}: 새 브라우저의 첫 화면에서 새 Worktree의 세션을 시작하고, 한 번 허락하고, 대화 위의 한 줄이 알려 주는 대로 커밋에서 병합과 정리까지 간다`, async ({ page }) => {
     test.skip(process.env.EZ_CODE_TEST_FLOW !== "1", "Run scripts/test-stack flow");
     test.setTimeout(300_000);
     page.setDefaultTimeout(20_000);
     await page.setViewportSize(viewport);
-    const { lines, model } = JSON.parse(process.env.EZ_FLOW_LIVE!) as Live;
+    const { lines, model, other } = JSON.parse(process.env.EZ_FLOW_LIVE!) as Live;
     await openPrivateBrowser(page);
     const { dialog, press, close, look } = screens(page, size);
+    const overview = page.getByRole("heading", { name: "전체 프로젝트", exact: true });
+    await expect(overview).toBeVisible();
 
     // Written before there is a folder to work in, the message waits for what prepares the Worktree, and goes once.
     await press("새 세션");
@@ -327,6 +330,37 @@ for (const [size, viewport] of [
     await look("19-waits");
     await expect(pane.locator("[data-message-id]").filter({ hasText: "한도를 열 개로 올려 줘." })).toHaveCount(1, slow);
     await expect(pane.locator("[data-queue-phase]")).toHaveCount(0);
+
+    // The next message needs another Project. That is asked about once, and then it is at hand.
+    const card = pane.locator("[data-approval-card]");
+    const say = async (scenario: string, word: string) => {
+      await pane.locator('textarea[placeholder*="메시지"]').fill(`ez-journey ${scenario} ${other.file} ${word}`);
+      await press("메시지 보내기", pane);
+    };
+    const answered = (word: string) => expect(pane.getByText(`The journey fixture finished. ${word}`, { exact: true })).toBeVisible(slow);
+    await expect(pane.getByText("The journey fixture finished.", { exact: true })).toBeVisible(slow);
+    await say("borrow", "one");
+    await expect(card).toContainText(`‘${other.name}’ 프로젝트를 쓰려고 합니다`, slow);
+    await look("19-other");
+    await press(/허용하고 기억/, card);
+    await answered("one");
+    await say("borrow", "two");
+    await answered("two");
+
+    // A command asks as before, until the user says from its card that nothing is asked here.
+    await say("print", "three");
+    await expect(card).toContainText("이 명령을 실행할까요?", slow);
+    await press("다른 선택", card);
+    await page.getByRole("menuitem", { name: "이 프로젝트에서 묻지 않고 진행…" }).click();
+    const auto = dialog(`${lines[size]}에서 묻지 않고 진행할까요?`);
+    await expect(auto).toContainText(`허락해 둔 ‘${other.name}’에서도 묻지 않습니다.`);
+    await look("19-unasked");
+    await press("켜기", auto);
+    await expect(auto).toHaveCount(0);
+    await answered("three");
+    await say("print", "four");
+    await answered("four");
+    await expect(pane.getByText("자동 허용").first()).toBeVisible();
 
     const row = (of: string) => page.locator(`[data-flow-row="${of}"]`);
     const chip = pane.locator("[data-change-chip]");
@@ -363,6 +397,15 @@ for (const [size, viewport] of [
     await press("커밋");
     await expect(page.getByText(/^커밋했습니다 \([0-9a-f]{7,}\)$/)).toBeVisible(slow);
     await back();
+
+    // All projects are one press away, going back leads here again, and so does loading the page anew.
+    await page.getByRole("button", { name: "전체 프로젝트로 이동" }).filter({ visible: true }).first().click();
+    await expect(overview).toBeVisible();
+    await atRest(page);
+    await page.goBack();
+    await expect(pane).toBeVisible();
+    await page.reload();
+    await expect(pane.getByText("The journey fixture finished. four", { exact: true })).toBeVisible(slow);
 
     // Without a connection nobody knows whether there is a pull request already: the line says what is sure.
     await follow("커밋 1", "변경");

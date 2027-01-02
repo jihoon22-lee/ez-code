@@ -384,15 +384,15 @@ jobs:
         run: |
           node tests/entry-size.mjs
           pnpm exec playwright install --with-deps --only-shell chromium firefox
-          pnpm exec playwright test cpu-rendering.pw.ts session-list.pw.ts sidebar.pw.ts screen-metrics.pw.ts approval-cards.pw.ts tool-lines.pw.ts turn-head.pw.ts request-jump.pw.ts phone.pw.ts next-step.pw.ts start.pw.ts navigation.pw.ts settings.pw.ts memory-soak.pw.ts a11y-full.pw.ts --output "$RUNNER_TEMP/benchmarks"
-          EZ_PLAYWRIGHT_BROWSER=firefox pnpm exec playwright test a11y-full.pw.ts mobile-a11y.pw.ts navigation.pw.ts --output "$RUNNER_TEMP/firefox-a11y"
+          pnpm exec playwright test cpu-rendering.pw.ts session-list.pw.ts sidebar.pw.ts screen-metrics.pw.ts approval-cards.pw.ts tool-lines.pw.ts turn-head.pw.ts request-jump.pw.ts phone.pw.ts next-step.pw.ts start.pw.ts keyboard.pw.ts navigation.pw.ts settings.pw.ts memory-soak.pw.ts a11y-full.pw.ts --output "$RUNNER_TEMP/benchmarks"
+          EZ_PLAYWRIGHT_BROWSER=firefox pnpm exec playwright test a11y-full.pw.ts mobile-a11y.pw.ts keyboard.pw.ts navigation.pw.ts --output "$RUNNER_TEMP/firefox-a11y"
 
   packages:
     name: Release packages (${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    # A shard needs two minutes to get ready and up to three and a half per
-    # baseline, so four of them take about 16. The fixtures take about 11.
-    timeout-minutes: 25
+    # A shard needs two minutes to get ready and about four and a half per
+    # baseline, so four of them take about 20. The fixtures take about 11.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       # Thirteen published baselines, each upgraded and rolled back by one shard:

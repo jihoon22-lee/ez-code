@@ -23,6 +23,7 @@ import subprocess
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -31,8 +32,10 @@ from instance import daemon_json as api
 from release import KEPT_BACKUPS, control_marker, verify
 
 REPLY = "완료했습니다."
-# The test-control model calls ez_surface with the JSON that follows
-# (internal/ade/demo.go): the candidate's panels of a Workspace and a Project.
+# The test-control model reads the file that follows (internal/ade/demo.go).
+READ = "[ez-code fixture: read file] "
+# Likewise it calls ez_surface with the JSON that follows: the candidate's
+# panels of a Workspace and a Project.
 SURFACE = "[ez-code fixture: surface] "
 PANEL = {
     "scope": "workspace",
@@ -194,6 +197,185 @@ def prompt(path, text):
         timeout=40,
         message=f"No reply to {text!r}",
     )
+
+
+def asking_and_other():
+    """The Provider that reads a Project's own config, and the other one."""
+    rows = registered_providers()
+    (asking,) = (row["id"] for row in rows if row.get("enableProjectConfig"))
+    return asking, next(row["id"] for row in rows if row["id"] != asking)
+
+
+def new_session(provider, project, title):
+    """The path and key of a session with the test-control model."""
+    row = api(
+        "/api/sessions",
+        {"provider": provider, "project": project["id"], "workspace": project["workspaces"][0]["id"],
+         "agent": "build", "model": "demo/demo", "title": title},
+    )
+    return "/api/sessions/" + quote(row["key"], safe=""), row["key"]
+
+
+def asked(key):
+    """The permission the session waits for, or None."""
+    rows = [
+        row for row in api("/api/attention?" + urlencode({"session": key}))["items"]
+        if row["kind"] == "permission" and row["status"] == "pending"
+    ]
+    assert len(rows) <= 1, rows
+    return rows[0] if rows else None
+
+
+def read(session, file, reply=None, page=False):
+    """Have the session read a file, and return the permission it waited for,
+    or None. reply makes the answer of that permission (this once, without
+    it); page sends it as the page that the Gateway serves would."""
+    path, key = session
+    seen = texts(path).count(REPLY)
+    api(path + "/prompt", {"text": READ + str(file), "requestId": uuid.uuid4().hex})
+    # Its last words are there before the run is over, and until then it takes no other prompt.
+    ended = lambda: texts(path).count(REPLY) > seen and api(path)["session"]["status"] in ("idle", "succeeded")  # noqa: E731
+    wait_until(lambda: asked(key) or ended(), timeout=40, message=f"The session neither read {file} nor asked")
+    if item := asked(key):
+        answer = {"epoch": item["epoch"], "version": item["version"], **(reply(item) if reply else {"action": "once"})}
+        target = path + "/attention/permission/" + quote(item["id"], safe="")
+        if page:
+            code, body = gateway_post(target, answer)
+            assert code == 204, (code, body)
+        else:
+            api(target, answer)
+        wait_until(ended, timeout=40, message=f"The session did not go on after the answer about {file}")
+    return item
+
+
+class Consents:
+    """What the user allowed the sessions of a Project, through an update, back
+    and forward again.
+
+    The sessions of one Project need files of three others. The first is
+    allowed under the published release, as far as that one can remember it.
+    The second is allowed under the candidate (internal/ade/project_access.go),
+    the third there too, but with the published page's answer. In one more
+    Project the CLI asks by rules of its own and the repository has a hook:
+    there the user turns on that nothing is asked, and that hooks run."""
+
+    def __init__(self):
+        asking, other = asking_and_other()
+        self.folders = {}
+        borrower = self.project("borrower")
+        self.lenders = [self.project(name) for name in ("lent-before", "lent-after", "lent-by-old-page")]
+        self.borrower, self.access = borrower["id"], "/api/projects/" + quote(borrower["id"], safe="") + "/access"
+        self.one, self.two = (new_session(provider, borrower, "Borrows with " + provider) for provider in (asking, other))
+        rules = {"permissions": [{"action": "read", "resource": "*", "effect": "ask"}]}
+        self.strict = self.project("asks-itself", {"opencode.json": json.dumps(rules)})
+        self.third = new_session(asking, self.strict, "Asks by itself")
+        self.git("init", "-q")
+        self.git("config", "user.name", "Upgrade fixture")
+        self.git("config", "user.email", "upgrade@example.invalid")
+        hook = self.folders["asks-itself"] / ".git/hooks/pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho ran >> .git/hook-log\n")
+        hook.chmod(0o755)
+
+    def project(self, name, files=()):
+        folder = self.folders[name] = ROOT / "test-workspaces" / name
+        folder.mkdir(parents=True)
+        for file, text in {"kept.txt": f"kept in {name}\n", **dict(files)}.items():
+            (folder / file).write_text(text)
+        return api("/api/projects", accepted({"directory": str(folder)}))
+
+    def git(self, *words):
+        subprocess.run(["git", "-C", self.folders["asks-itself"], *words], check=True)
+
+    def read(self, session, name, reply=None, page=False):
+        return read(session, self.folders[name] / "kept.txt", reply, page)
+
+    def at_once(self, *reads):
+        """Several of them, each in a session of its own. A session takes the
+        next prompt only some seconds after its last words, and this runs for
+        every published release."""
+        with ThreadPoolExecutor(len(reads)) as pool:
+            return list(pool.map(lambda each: self.read(*each), reads))
+
+    def commits(self, message):
+        """Commit a change through the app; how many times the hook ran for it."""
+        log = self.folders["asks-itself"] / ".git/hook-log"
+        ran = lambda: len(log.read_text().split()) if log.exists() else 0  # noqa: E731
+        before = ran()
+        (self.folders["asks-itself"] / "changed.txt").write_text(message)
+        self.git("add", "changed.txt")
+        api("/api/workspaces/" + quote(self.strict["workspaces"][0]["id"], safe="") + "/git/commit", {"message": message})
+        head = subprocess.run(["git", "-C", self.folders["asks-itself"], "log", "-1", "--format=%s"], check=True, capture_output=True, text=True)
+        assert head.stdout.strip() == message, head.stdout
+        return ran() - before
+
+    def under_published(self):
+        """That release asks, and remembers it for a Project, a session or not at all."""
+        def lasting(item):
+            if "project" in item["decisions"]:
+                return {"action": "project", "grantFiles": True}
+            return {"action": "session" if "session" in item["decisions"] else "once"}
+
+        first = self.read(self.one, "lent-before", lasting)
+        assert first, "the published release did not ask about another Project"
+        self.lasts = lasting(first)["action"]
+        again = self.read(self.one, "lent-before")
+        assert (again is None) == (self.lasts != "once"), (self.lasts, again)
+
+    def earlier(self):
+        given = api(self.access)["earlier"]
+        return [(row["target"], row["files"], row["shell"]) for row in given["projects"]], [row["target"] for row in given["sessions"]]
+
+    def under_candidate(self):
+        """What was allowed before has the scope it had; what is allowed now holds for the whole Project."""
+        before, after = self.lenders[0]["id"], self.lenders[1]["id"]
+        kept = {"project": ([(before, True, False)], []), "session": ([], [before]), "once": ([], [])}[self.lasts]
+        assert self.earlier() == kept, (self.lasts, self.earlier())
+        same, other, rules = self.at_once((self.one, "lent-before"), (self.two, "lent-before"), (self.third, "asks-itself"))
+        assert (same is None) == (self.lasts != "once"), (self.lasts, same)
+        assert other, "what one session was allowed holds for another Provider's"
+        assert rules, "the CLI did not ask by its own rules"
+        item = self.read(self.one, "lent-after", lambda item: {"action": "access"})
+        assert item and item["decisions"][0] == "access", item
+        api("/api/projects/" + quote(self.strict["id"], safe=""), {"auto": True, "autoUnknown": True, "gitHooks": True}, method="PATCH")
+        self.hold()
+        assert [row["target"] for row in api(self.access)["access"]] == [after]
+
+    def hold(self):
+        """The consent and the switches, as the candidate goes by them."""
+        same, other, rules = self.at_once((self.one, "lent-after"), (self.two, "lent-after"), (self.third, "asks-itself"))
+        assert same is None and other is None, ("a session was asked about a Project that is allowed", same, other)
+        assert rules is None, ("it was asked although the user turned that off", rules)
+        assert self.commits("with hooks") == 1, "the hook did not run"
+
+    def with_published_page(self):
+        """Its answers mean what they meant there: for one Provider, and for files."""
+        if self.lasts != "project":
+            return
+        item = self.read(self.two, "lent-by-old-page", lambda item: {"action": "project", "grantFiles": True}, page=True)
+        assert item and "project" in item["decisions"], item
+        same, other = self.at_once((self.two, "lent-by-old-page"), (self.one, "lent-by-old-page"))
+        assert same is None, ("the published page's answer did not last", same)
+        assert other, "the published page's answer was widened"
+
+    def under_published_again(self):
+        """It knows neither the consent nor the switches, and asks; what it knew itself holds."""
+        new, rules = self.at_once((self.one, "lent-after"), (self.third, "asks-itself"))
+        assert new and rules, ("the published release went by what it does not know", new, rules)
+        assert (self.read(self.one, "lent-before") is None) == (self.lasts != "once")
+        assert self.commits("without hooks") == 0, "the published release ran the hook"
+
+    def given(self):
+        """What is allowed; not how each Provider checks at the moment, which a new server says with its first request."""
+        access = api(self.access)
+        return {name: access[name] for name in ("access", "unknown", "earlier")}
+
+    def under_candidate_again(self, given):
+        assert self.given() == given, (given, self.given())
+        (strict,) = (row for row in api("/api/state")["projects"] if row["id"] == self.strict["id"])
+        assert strict["auto"] and strict["gitHooks"], strict
+        self.hold()
+        assert self.read(self.two, "lent-before"), "an earlier consent was widened"
 
 
 class Collector:
@@ -389,18 +571,8 @@ def live_work_across_switches(new_control, project, refused, switches, old, new,
     leave a Gateway in front of a Daemon without a feature it needs is refused
     for that before anything else, and what runs stays.
     Then the form is answered and the run let go: each reaches Native once."""
-    form_provider = next(row["id"] for row in registered_providers() if row.get("enableProjectConfig"))
-    run_provider = next(row["id"] for row in registered_providers() if row["id"] != form_provider)
-
-    def session(provider, project, title):
-        row = api(
-            "/api/sessions",
-            {"provider": provider, "project": project["id"], "workspace": project["workspaces"][0]["id"],
-             "agent": "build", "model": "demo/demo", "title": title},
-        )
-        return "/api/sessions/" + quote(row["key"], safe=""), row["key"]
-
-    held_path, _ = session(run_provider, project, "Held across a switch")
+    form_provider, run_provider = asking_and_other()
+    held_path, _ = new_session(run_provider, project, "Held across a switch")
     # A Project whose own config has Native ask before it reads a file.
     asking = ROOT / "test-workspaces" / f"asks-{old}-{new}"
     asking.mkdir(parents=True)
@@ -409,17 +581,9 @@ def live_work_across_switches(new_control, project, refused, switches, old, new,
     )
     (asking / "read-me.txt").write_text("read once after the switch\n")
     form_project = api("/api/projects", accepted({"directory": str(asking)}))
-    form_path, form_key = session(form_provider, form_project, "Form across a switch")
-    api(form_path + "/prompt", {"text": "[ez-code fixture: read file] " + str(asking / "read-me.txt")})
-
-    def form():
-        rows = [
-            row for row in api("/api/attention?" + urlencode({"session": form_key}))["items"]
-            if row["kind"] == "permission" and row["status"] == "pending"
-        ]
-        assert len(rows) <= 1, rows
-        return rows[0] if rows else None
-
+    form_path, form_key = new_session(form_provider, form_project, "Form across a switch")
+    api(form_path + "/prompt", {"text": READ + str(asking / "read-me.txt")})
+    form = lambda: asked(form_key)  # noqa: E731
     pending = wait_until(form, timeout=40, message="Native did not ask before reading outside the Workspace")
     api("/ipc/test-model/hold", method="POST")
     try:
@@ -667,6 +831,8 @@ def main():
         assert all(len(rows) == 1 for rows in recorded.values()), recorded
         saved = published_work(project, paths) if knows_repeats else {}
         check_published_work(saved)
+        consents = Consents()
+        consents.under_published()
         left_by_previous = registry()
 
         # The documented operator steps, from the candidate bundle.
@@ -1250,6 +1416,7 @@ def main():
         assert [(row["revision"], row["session"], row["actions"]) for row in written.values()] == [
             (1, writer, PANEL["actions"])
         ], written
+        consents.under_candidate()
         # A rollback replaces the Gateway first, so the published web meets
         # the candidate's Daemon. A form the agent put in the Project's panel
         # waits in its writer's timeline, where that web lists it, and is
@@ -1276,6 +1443,8 @@ def main():
             message="The answered form did not return to its call",
         )
         assert panels(again["id"])[FORM["slot"]]["state"] == "retired"
+        consents.with_published_page()
+        given = consents.given()
         # The published Daemon leaves the panels as they are, and the
         # candidate takes them up again.
         stored = ledger("SELECT id, version FROM scoped_surfaces ORDER BY id")
@@ -1284,6 +1453,7 @@ def main():
         run(new_control, "release", "activate", "daemon", old)
         assert running_release("daemon") == old
         wait_until(providers_ready, timeout=75, message="Providers lost by activating the published Daemon")
+        consents.under_published_again()
         wait_update_ready(60, "The published release never became idle")
         run(new_control, "release", "activate", "daemon", new)
         run(new_control, "release", "activate", "gateway", new)
@@ -1310,6 +1480,13 @@ def main():
         daemon_kept_for("Newer activity")
         report = status(new_control)
         assert report["daemon"]["rollbackAvailable"] is False and "Newer activity" in report["daemon"]["rollbackBlocked"], report
+        consents.under_candidate_again(given)
+        print(
+            f"{old} -> {new} -> {old} -> {new}: a Project allowed once stayed allowed for every session and the two "
+            f"switches stayed on; {old} asked again and ran no hook meanwhile, and what it had allowed itself "
+            f"(for {'one Provider' if consents.lasts == 'project' else 'one session'}) was not widened",
+            flush=True,
+        )
         versions = {row["id"]: row["version"] for row in api("/api/state")["providers"]}
         print(
             f"{new} with {old}'s web: a waiting form of a Project's panel was answered through its writer's "
