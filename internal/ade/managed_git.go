@@ -202,9 +202,20 @@ func archiveOnlyReview(child, source *os.File, work managedWorkspace) managedRev
 	if unix.Fstat(int(child.Fd()), &childInfo) != nil || unix.Fstat(int(source.Fd()), &sourceInfo) != nil {
 		return managedReview{}
 	}
-	key := fmt.Sprintf("archive-only:%s:%s:%d:%d:%d:%d", work.ID, work.Base, childInfo.Dev, childInfo.Ino, sourceInfo.Dev, sourceInfo.Ino)
-	return managedReview{Revision: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Reason: "미리보기 한도를 초과했거나 조회할 수 없습니다. Worktree 전체를 보관할 수 있습니다."}
+	folder := fmt.Sprintf("archive-only:%s:%s:%d:%d", work.ID, work.Base, childInfo.Dev, childInfo.Ino)
+	return managedReview{Revision: reviewRevision(folder, fmt.Sprintf("%d:%d", sourceInfo.Dev, sourceInfo.Ino)), Reason: "미리보기 한도를 초과했거나 조회할 수 없습니다. Worktree 전체를 보관할 수 있습니다."}
 }
+
+// reviewRevision names what a review saw: with its first half what is in the
+// folder of the Worktree, with the second what the source looked like.
+func reviewRevision(folder string, source ...string) string {
+	a, b := sha256.Sum256([]byte(folder)), sha256.Sum256([]byte(strings.Join(source, "\x00")))
+	return fmt.Sprintf("%x%x", a[:16], b[:16])
+}
+
+// sameFolder reports whether two revisions saw the same in the folder of the
+// Worktree, whatever became of the source.
+func sameFolder(a, b string) bool { return len(a) == 64 && len(b) == 64 && a[:32] == b[:32] }
 
 func reviewManaged(ctx context.Context, parent string, work managedWorkspace) (managedReview, error) {
 	var review managedReview
@@ -286,7 +297,7 @@ func reviewManaged(ctx context.Context, parent string, work managedWorkspace) (m
 			review.SourceCandidate = sourceRef
 		}
 	}
-	review.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{work.ID, work.Base, work.Branch, review.SourceCandidate, review.Tree, head, string(branch), string(status)}, "\x00"))))
+	review.Revision = reviewRevision(strings.Join([]string{work.ID, work.Base, review.Tree}, "\x00"), work.Branch, review.SourceCandidate, head, string(branch), string(status))
 	switch {
 	case work.Status == "applied":
 		review.Reason = "이미 원본에 반영했습니다."

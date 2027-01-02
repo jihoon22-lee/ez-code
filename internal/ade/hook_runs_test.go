@@ -439,6 +439,7 @@ func TestEveryChangeAsksForACommitWithHooks(t *testing.T) {
 		"renameWorkspaceEntry": "the editor",
 		"deleteWorkspaceEntry": "the editor",
 		"create":               "makes a Worktree of its own from a commit (worktreeService)",
+		"change":               "asks for each folder it touches: putting a Worktree away leaves the source alone (worktreeService)",
 	}
 	beside.hold(t, "lockWorkspace", "changes a Workspace without a look at commits with hooks: use lockGit", func(call *ast.CallExpr) bool {
 		held, ok := call.Args[2].(*ast.Ident)
