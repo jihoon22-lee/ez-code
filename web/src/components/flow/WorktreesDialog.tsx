@@ -6,6 +6,7 @@ import { copyText } from "../../lib/clipboard";
 import { fetchWorktrees, type ProjectWorktree } from "../../lib/flow";
 import { cn, workspaceLabel } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
+import type { FlowDialog } from "../../store/ui/flow";
 import { useUI } from "../../store/ui-store";
 import { useWorkStore } from "../../store/work";
 import { refusalText } from "../../store/work-actions";
@@ -14,12 +15,14 @@ import { Button, IconButton } from "../../ui/primitives";
 import { Trouble } from "../work/detail-parts";
 import { StatusMark } from "../work/parts";
 import { Reading } from "./form-parts";
+import { leaveTo } from "./leave-to";
 import { sessionsOf } from "./SessionChoice";
 import { fullSources, worktreeName, worktreeState, WORKTREES_OPEN } from "./worktree-words";
 
 export { ReclaimDialog } from "./ReclaimDialog";
 
-export function WorktreesDialog({ project: id, onClose }: { project: string; onClose: () => void }) {
+/** `then`: what comes back after this one, also by way of putting one of them away. */
+export function WorktreesDialog({ project: id, then, onClose }: { project: string; then?: FlowDialog; onClose: () => void }) {
   const project = useAppStore((s) => s.projects.find((p) => p.id === id));
   const { trees, error, again } = useWorktrees(id, project?.workspaces.length ?? 0);
   const [showKept, setShowKept] = useState(false);
@@ -38,7 +41,7 @@ export function WorktreesDialog({ project: id, onClose }: { project: string; onC
           </p>
         ))}
         {trees && !used.length && <p className="py-1 text-dim">사용 중인 Worktree가 없습니다. 새 세션을 시작하거나 작업을 맡길 때 새 Worktree를 고르면 여기에 보입니다.</p>}
-        {used.length > 0 && <ul className="rounded-lg border border-border bg-bg">{used.map((tree) => <Row key={tree.id} project={id} tree={tree} actions={<Actions project={id} tree={tree} />} />)}</ul>}
+        {used.length > 0 && <ul className="rounded-lg border border-border bg-bg">{used.map((tree) => <Row key={tree.id} project={id} tree={tree} actions={<Actions project={id} tree={tree} then={then} />} />)}</ul>}
         {kept.length > 0 && (
           <div className="space-y-2">
             <button type="button" aria-expanded={showKept} onClick={() => setShowKept(!showKept)} className="touch-hit inline-flex cursor-pointer items-center gap-1 text-12 text-dim hover:text-text">
@@ -88,7 +91,7 @@ function Row({ project, tree, actions }: { project: string; tree: ProjectWorktre
   );
 }
 
-function Actions({ project, tree }: { project: string; tree: ProjectWorktree }) {
+function Actions({ project, tree, then }: { project: string; tree: ProjectWorktree; then?: FlowDialog }) {
   const { workspace } = tree;
   const name = worktreeName(tree);
   const open = () => {
@@ -106,20 +109,12 @@ function Actions({ project, tree }: { project: string; tree: ProjectWorktree }) 
         </Button>
       )}
       {worktreeState(tree).can && (
-        <Button size="24" aria-label={`${name} 정리`} onClick={() => useUI.getState().setFlowDialog({ kind: "reclaim", worktree: tree })}>
+        <Button size="24" aria-label={`${name} 정리`} onClick={() => useUI.getState().setFlowDialog({ kind: "reclaim", worktree: tree, then })}>
           <FolderArchive size={12} aria-hidden /> 정리
         </Button>
       )}
     </div>
   );
-}
-
-/** Shows something of the app itself: this dialog goes, and what it was opened over. */
-function leaveTo(show: () => void) {
-  const ui = useUI.getState();
-  ui.setFlowDialog(null);
-  ui.setWorkDialog(null);
-  show();
 }
 
 /** Read when the dialog opens and when a Workspace of the Project came or went (`count`). */

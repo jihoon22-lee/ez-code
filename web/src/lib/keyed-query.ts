@@ -20,6 +20,8 @@ export interface KeyedQuery<T> {
   subscribe(key: string, listener: () => void): () => void;
   /** Reads now and tells every listener. An answer that a later read overtook is dropped. */
   reload(key: string): Promise<void>;
+  /** The answer came another way, such as with a refusal: it is newer than what a read on its way would bring. */
+  put(key: string, data: T): void;
   /**
    * The key changed: read again soon, once for a burst of calls, and after a
    * read that is on its way: with changes that come faster than an answer, there
@@ -64,16 +66,21 @@ export function createKeyedQuery<T>(
     for (const listener of [...e.listeners]) listener();
   };
 
-  async function reload(key: string) {
-    if (!key) return;
-    const e = entry(key);
+  /** Ends what is planned or on its way: something newer comes. */
+  const overtake = (e: Entry<T>) => {
     clearTimeout(e.timer);
     e.timer = undefined;
     e.stale = e.again = false;
     e.abort?.abort();
+    return ++e.serial;
+  };
+
+  async function reload(key: string) {
+    if (!key) return;
+    const e = entry(key);
+    const serial = overtake(e);
     const abort = new AbortController();
     e.abort = abort;
-    const serial = ++e.serial;
     if (!e.state.loading) set(e, { ...e.state, loading: true });
     try {
       const data = await read(key, abort.signal);
@@ -117,6 +124,11 @@ export function createKeyedQuery<T>(
       };
     },
     reload,
+    put(key, data) {
+      const e = entry(key);
+      overtake(e);
+      set(e, { data, error: undefined, loading: false });
+    },
     invalidate,
     invalidateAll() {
       for (const key of entries.keys()) invalidate(key);

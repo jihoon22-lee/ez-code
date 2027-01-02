@@ -6,13 +6,13 @@ import { wideRefusal, withTrustAnswer } from "../../lib/project-trust";
 import type { Project } from "../../lib/types";
 import { workspaceLabel } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
-import { editorBuffers, unsavedLossNotice } from "../../store/editor-buffers";
+import { editorBuffers } from "../../store/editor-buffers";
 import { workspaceMenu } from "../../store/project-menu";
-import { removalImpact, removalNote } from "../../store/removal-impact";
+import { changedRemoval, lookAtRemoval, unregister } from "../../store/project-removal";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
+import { refusalText } from "../../store/work-actions";
 import { ActionMenu } from "../../ui/action-menu";
-import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Button, IconButton, Input } from "../../ui/primitives";
 import { RegisterButtons, TrustAsked, WideNotice } from "../ProjectTrust";
 import { Group, Row } from "./SettingsFrame";
@@ -26,39 +26,36 @@ export function ProjectPaths({ project }: { project: Project }) {
   );
 }
 
-function Registered({ project }: { project: Project }) {
-  const [asking, setAsking] = useState("");
-  // What it says stays while the dialog closes.
-  const [target, setTarget] = useState<{ id: string; label: string; loss: string }>();
-  const [open, setOpen] = useState(false);
-
-  /** Asks first only where something would be lost. */
-  async function requestDetach(id: string, label: string) {
-    if (asking) return;
-    setAsking(id);
-    let note: string;
-    try {
-      note = removalNote(await removalImpact({ project: project.id, workspace: id }));
-    } catch {
-      note = "관련된 허락 건수를 확인하지 못했습니다." + removalNote();
-    } finally {
-      setAsking("");
-    }
+/** Takes a folder out. Asks only where something is in the way or would be lost. */
+async function takeOut(project: string, workspace: string) {
+  const of = { project, workspace };
+  const here = () => {
     const { mainView, projectShown } = useUI.getState();
-    if (mainView !== "project" || projectShown.id !== project.id) return;
-    const loss = unsavedLossNotice(editorBuffers.dirty(), [id]) + note;
-    if (!loss) return detach(id);
-    setTarget({ id, label, loss });
-    setOpen(true);
-  }
-
-  async function detach(id: string) {
+    return mainView === "project" && projectShown.id === project;
+  };
+  // What could not be read is read again, and told, in the dialog.
+  let look = await lookAtRemoval(of).catch(() => undefined);
+  if (!here()) return;
+  const unsaved = editorBuffers.dirty().some((file) => file.workspace === workspace);
+  if (look && !look.blocks.length && !look.clears.length && !look.grants && !unsaved) {
     try {
-      await api(`/api/projects/${encodeURIComponent(project.id)}/workspaces/${encodeURIComponent(id)}`, { method: "DELETE" });
-      toast("작업 경로의 연결을 해제했습니다", "info");
+      return await unregister(of, look);
     } catch (err) {
-      toast("연결을 해제하지 못했습니다", "error", err instanceof ApiError ? err.message : undefined);
+      look = changedRemoval(err);
+      if (!look || !here()) return toast("연결을 해제하지 못했습니다", "error", refusalText(err));
     }
+  }
+  useUI.getState().setFlowDialog({ kind: "removal", ...of, look });
+}
+
+function Registered({ project }: { project: Project }) {
+  /** The one that is looked at, or taken out. */
+  const [leaving, setLeaving] = useState("");
+
+  function detach(id: string) {
+    if (leaving) return;
+    setLeaving(id);
+    void takeOut(project.id, id).finally(() => setLeaving(""));
   }
 
   return (
@@ -77,10 +74,11 @@ function Registered({ project }: { project: Project }) {
               <Button
                 size="24"
                 aria-label={`${workspaceLabel(ws)} 연결 해제`}
-                disabled={asking !== ""}
-                onClick={() => void requestDetach(ws.id, workspaceLabel(ws))}
+                aria-busy={leaving === ws.id || undefined}
+                disabled={leaving !== "" && leaving !== ws.id}
+                onClick={() => detach(ws.id)}
               >
-                연결 해제
+                {leaving === ws.id ? "확인하는 중…" : "연결 해제"}
               </Button>
             )}
             <ActionMenu
@@ -91,15 +89,6 @@ function Registered({ project }: { project: Project }) {
           </div>
         </Row>
       ))}
-      <ConfirmDialog
-        open={open}
-        onOpenChange={setOpen}
-        title="작업 경로 연결 해제"
-        description={`"${target?.label ?? ""}" 작업 경로의 연결을 해제합니다. 폴더와 파일은 그대로 남습니다.\n\n${target?.loss ?? ""}`}
-        confirmLabel="연결 해제"
-        danger
-        onConfirm={() => (target ? detach(target.id) : undefined)}
-      />
     </Group>
   );
 }

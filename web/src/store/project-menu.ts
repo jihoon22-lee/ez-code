@@ -1,7 +1,7 @@
 // What the menus of a Project and of its folders are made of, read from the
 // stores when a menu opens.
 import { copyText } from "../lib/clipboard";
-import { buildProjectMenu, buildWorkspaceMenu, unregisterBlock, type WorkspaceMenuActions } from "../lib/menus/project-menus";
+import { buildProjectMenu, buildWorkspaceMenu, type WorkspaceMenuActions } from "../lib/menus/project-menus";
 import { onlineProviders } from "../lib/session-choice";
 import type { Project, Workspace } from "../lib/types";
 import { primaryWorkspace } from "../lib/utils";
@@ -10,9 +10,8 @@ import { useAppStore } from "./app-store";
 import { setProjectFavorite } from "./project-actions";
 import { useUI } from "./ui-store";
 
-/** `unregister` asks first, in a dialog of whoever shows the menu. */
-export function projectMenu(project: Project, unregister: (project: Project) => void): MenuNode[] {
-  const { projects, providers, sessions } = useAppStore.getState();
+export function projectMenu(project: Project): MenuNode[] {
+  const { projects, providers } = useAppStore.getState();
   const ui = useUI.getState();
   const ids = projects.map((p) => p.id);
   const ws = primaryWorkspace(project);
@@ -23,7 +22,6 @@ export function projectMenu(project: Project, unregister: (project: Project) => 
       canStartSession: onlineProviders(providers).length > 0,
       projectCount: projects.length,
       collapsedCount: ids.filter((id) => ui.collapsedProjects[id]).length,
-      unregisterBlock: unregisterBlock(project, sessions, providers),
     },
     {
       newSession: () => ui.openDraftSession(project.id),
@@ -36,7 +34,7 @@ export function projectMenu(project: Project, unregister: (project: Project) => 
       expandAll: () => ui.setProjectsCollapsed(ids, false),
       copyPath: () => void copyText(project.directory, "경로를"),
       settings: () => ui.openProjectSettings(project.id),
-      unregister: () => unregister(project),
+      unregister: () => ui.setFlowDialog({ kind: "removal", project: project.id }),
     },
   );
 }

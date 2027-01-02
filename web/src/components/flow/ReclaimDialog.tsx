@@ -6,6 +6,7 @@ import { copyText } from "../../lib/clipboard";
 import { reclaimWorktree, reviewWorktree, type ProjectWorktree } from "../../lib/flow";
 import { useAppStore } from "../../store/app-store";
 import { usePull, useWorkspaceFlow } from "../../store/flow";
+import type { FlowDialog } from "../../store/ui/flow";
 import { useUI } from "../../store/ui-store";
 import { refusalText } from "../../store/work-actions";
 import { DialogActions, Modal } from "../../ui/dialog";
@@ -17,7 +18,7 @@ import { flowRow } from "./next-focus";
 import { onlyHere, worktreeName } from "./worktree-words";
 import { usePlace } from "./workspace-of";
 
-export function ReclaimDialog({ worktree, onClose }: { worktree: ProjectWorktree; onClose: () => void }) {
+export function ReclaimDialog({ worktree, then, onClose }: { worktree: ProjectWorktree; then?: FlowDialog; onClose: () => void }) {
   const { project } = usePlace(worktree.source);
   const review = useReview(worktree);
   const [kept, setKept] = useState("");
@@ -61,7 +62,7 @@ export function ReclaimDialog({ worktree, onClose }: { worktree: ProjectWorktree
         )}
         <DialogActions>
           {project && (
-            <Button variant="ghost" className="mr-auto" disabled={busy} onClick={() => useUI.getState().setFlowDialog({ kind: "worktrees", project: project.id })}>
+            <Button variant="ghost" className="mr-auto" disabled={busy} onClick={() => useUI.getState().setFlowDialog({ kind: "worktrees", project: project.id, then })}>
               <List size={13} aria-hidden /> Worktree 목록
             </Button>
           )}

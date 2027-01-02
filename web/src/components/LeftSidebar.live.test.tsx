@@ -4,7 +4,6 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { componentFixture, input, key, project, provider, session } from "../../tests/component-fixture";
 import { sessionState } from "../../tests/session-state";
 import { useAppStore } from "../store/app-store";
-import { editorBuffers } from "../store/editor-buffers";
 import { useProgressStore } from "../store/progress";
 import { useToasts } from "../store/toast-store";
 import { getFocusedSessionKey, useUI } from "../store/ui-store";
@@ -23,7 +22,6 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(750);
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(40);
-  editorBuffers.retain(["other"]);
   useAppStore.setState({ projects: [notes, team], ...sessionState([session, child, topic, archive, other]),
     providers: [{ ...provider, capabilities: { ...provider.capabilities, manageSessions: true } }] });
 });
@@ -211,23 +209,10 @@ it("retains the folded project state independently of the selection and can fold
   expect(getFocusedSessionKey(ui())).toBe(topic.key);
 });
 
-it("shows why an active project cannot be removed", async () => {
+it("leads to the end of a registration, also while something runs: the dialog says what", async () => {
   useAppStore.getState().upsertSession({ ...topic, status: "running" });
   await show();
-  const remove = await menu(team.name, "등록 해제");
-  expect(remove.getAttribute("aria-disabled")).toBe("true");
-  expect(remove.textContent).toContain("실행 중인 세션");
-  expect(writes()).toHaveLength(0);
-});
-
-it("warns about an editor buffer on the exact worktree and preserves it on cancel", async () => {
-  editorBuffers.select("t", "test.txt");
-  editorBuffers.loaded("t", { path: "test.txt", content: "old", size: 3, etag: "v1" });
-  editorBuffers.edit("t", "test.txt", "pending");
-  await show();
   await click(await menu(team.name, "등록 해제"));
-  expect(get("[role=dialog]").textContent).toContain("test.txt (feat · topic)");
-  await click("취소");
-  expect(editorBuffers.get("t")?.buffer).toBe("pending");
+  expect(ui().flowDialog).toEqual({ kind: "removal", project: team.id });
   expect(writes()).toHaveLength(0);
 });

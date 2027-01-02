@@ -172,7 +172,7 @@ func (l *removalLook) leftBy(p *Provider) {
 		return
 	}
 	if len(carriers) > 0 && nativeRecordsOf(l.s.lifetime).lost() {
-		l.unknown(p, "이전에 실행한 프로세스가 끝났는지 확인하지 못했습니다.")
+		l.unknown(p, fmt.Sprintf("이전에 실행한 프로세스가 끝났는지 확인하지 못했습니다 (PID %s).", strings.Trim(fmt.Sprint(carriers), "[]")))
 		return
 	}
 	for _, command := range commandsAmong(carriers, l.workspaces) {

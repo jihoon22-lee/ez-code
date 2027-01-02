@@ -308,7 +308,7 @@ func TestARemovalFindsWhatAnEndedProviderLeftRunning(t *testing.T) {
 	_ = headless.leader.Wait()
 	starts(f.repo, "the user's own", profile, false)
 	starts(f.repo, "of another Provider", t.TempDir(), true)
-	starts(t.TempDir(), "elsewhere", profile, true)
+	elsewhere := starts(t.TempDir(), "elsewhere", profile, true)
 
 	row := func(pid int) removalBlock {
 		return removalBlock{Kind: "command", Title: "sleep 60", Reason: fmt.Sprintf("에이전트가 끝난 뒤에도 실행 중입니다 (PID %d).", pid), Provider: "second"}
@@ -337,9 +337,13 @@ func TestARemovalFindsWhatAnEndedProviderLeftRunning(t *testing.T) {
 	delete(f.s.controls, "third")
 
 	// Whether one of them is the Provider itself, left by an earlier Daemon, is
-	// not known without the record. Then it may work in any folder.
+	// not known without the record. Then it may work in any folder, and all of
+	// them are named.
 	f.s.lifetime = withNativeRecords(f.s.lifetime, &nativeRecords{unread: true})
-	lost := []removalBlock{{Kind: "provider", Title: "둘째", Reason: "이전에 실행한 프로세스가 끝났는지 확인하지 못했습니다.", Provider: "second"}}
+	marked := []int{whole.leader.Process.Pid, whole.worker, headless.worker, elsewhere.leader.Process.Pid, elsewhere.worker}
+	slices.Sort(marked)
+	lost := []removalBlock{{Kind: "provider", Title: "둘째", Provider: "second",
+		Reason: "이전에 실행한 프로세스가 끝났는지 확인하지 못했습니다 (PID " + strings.Trim(fmt.Sprint(marked), "[]") + ")."}}
 	expect("without the record", f.linked.ID, lost)
 	f.s.providers["second"].Profile = t.TempDir()
 	expect("without the record, and with no process either", "", []removalBlock{})

@@ -3,17 +3,12 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { focusedView, visibleKeys } from "../lib/pane-layout";
 import { buildSessionForest } from "../lib/session-forest";
 import { hasWords, inPlace, rowHeight, searchText, searchWords, shiftOf, sidebarRows, sortProjects } from "../lib/sidebar-rows";
-import type { Project } from "../lib/types";
-import { cn, workspaceLabel } from "../lib/utils";
+import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
-import { unsavedLossNotice, useDirtyEditors } from "../store/editor-buffers";
-import { unregisterProject } from "../store/project-actions";
 import { projectMenu } from "../store/project-menu";
-import { useRemovalImpact } from "../store/removal-impact";
 import { useTallRows } from "../store/session-lists";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
-import { ConfirmDialog } from "../ui/confirm-dialog";
 import { useCoarsePointer } from "../ui/use-coarse-pointer";
 import { useHeld } from "../ui/use-held";
 import { SidebarFoot, SidebarTools, SidebarViews } from "./SidebarHead";
@@ -32,24 +27,6 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
   const pinned = useUI((s) => s.pinnedSessions);
   const unfolded = useUI((s) => s.expandedSessions);
   const reveal = useUI((s) => s.sidebarReveal);
-
-  const [unregisterTarget, setUnregisterTarget] = useState<Project | null>(null);
-  const unregisterImpact = useRemovalImpact(unregisterTarget ? { project: unregisterTarget.id } : null);
-  // Unregistering drops the unsaved editor buffers of the project's workspaces.
-  const unsaved = useDirtyEditors();
-  const unregisterLoss = unregisterTarget
-    ? unsavedLossNotice(
-        unsaved,
-        unregisterTarget.workspaces.map((w) => w.id),
-        unregisterTarget.workspaces.length > 1
-          ? (id) => {
-              const w = unregisterTarget.workspaces.find((x) => x.id === id);
-              return w ? workspaceLabel(w) : id;
-            }
-          : undefined,
-      )
-    : "";
-  const menuOf = useCallback((project: Project) => projectMenu(project, setUnregisterTarget), []);
 
   // Sessions on screen: the focused pane's is highlighted strongly, the other
   // pane's subtly.
@@ -188,7 +165,7 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
                   ) : row.kind === "empty" ? (
                     <EmptyRow>{row.text}</EmptyRow>
                   ) : row.kind === "project" ? (
-                    <ProjectRow project={row.project} count={row.count} roots={row.roots} folded={row.folded} searching={words.length > 0} touch={touch} menu={menuOf} />
+                    <ProjectRow project={row.project} count={row.count} roots={row.roots} folded={row.folded} searching={words.length > 0} touch={touch} menu={projectMenu} />
                   ) : (
                     <SessionItemRow
                       sessionKey={row.session}
@@ -214,19 +191,6 @@ export const LeftSidebar = memo(function LeftSidebar({ mobile }: { mobile?: bool
       </div>
 
       <SidebarFoot touch={touch} />
-
-      <ConfirmDialog
-        open={Boolean(unregisterTarget)}
-        onOpenChange={(open) => { if (!open) setUnregisterTarget(null); }}
-        title="프로젝트 등록 해제"
-        description={`"${unregisterTarget?.name ?? ""}" 프로젝트를 ez-code 목록에서 해제합니다. 로컬 폴더, Git 저장소, 대화 기록은 보존됩니다. 작업과 메모는 같은 폴더를 다시 등록하면 다시 보입니다.\n실행 중인 세션이나 응답이 필요한 요청, 열린 터미널이 있으면 해제하지 않습니다.${unregisterLoss ? `\n\n${unregisterLoss}` : ""}${unregisterImpact.note}`}
-        disabled={unregisterImpact.loading}
-        confirmLabel="등록 해제"
-        danger
-        onConfirm={async () => {
-          if (unregisterTarget) await unregisterProject(unregisterTarget);
-        }}
-      />
     </div>
   );
 });

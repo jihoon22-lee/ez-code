@@ -85,7 +85,8 @@ export function RegisterButtons({
  * that gives it. The caller decides whether the Project needs it. A trust
  * that came over from before the question is asked about in its own words, and
  * so is one of a Project `above`, whose folder holds this one: it is given
- * here too, without leaving what is being written.
+ * here too, without leaving what is being written. The button stands beside
+ * the text only where that leaves the text enough width: a dialog does not.
  */
 export function ProjectTrustNotice({
   project,
@@ -108,39 +109,41 @@ export function ProjectTrustNotice({
           ? [TRUST_CARRIED_TITLE, TRUST_CARRIED_BODY]
           : [TRUST_NOTICE_TITLE, TRUST_NOTICE_BODY];
   return (
-    <div
-      data-project-trust={above ? "parent" : "notice"}
-      data-trust-question={question}
-      className={cn("flex flex-col sm:flex-row sm:items-center gap-2.5 rounded-lg bg-panel2 border border-warning/35 px-3 py-2.5", className)}
-    >
-      <ShieldCheck size={16} className="hidden sm:block shrink-0 text-warning" />
-      <div className="min-w-0 flex-1 space-y-0.5 text-left">
-        <div className="text-13 font-medium text-text [overflow-wrap:anywhere]">
-          {above ? `${above.provider}에서 상위 프로젝트 ‘${project.name}’의 설정 신뢰가 필요합니다` : title}
-        </div>
-        {above && <code className="block text-12 text-dim break-all">{above.path}</code>}
-        <div className="text-12 text-dim leading-relaxed">
-          {above && (question === "claude" ? "Claude Code는 상위 폴더의 설정도 읽습니다. " : "에이전트는 상위 폴더의 설정도 읽습니다. ")}
-          {body}
-          {above?.alternative && " 신뢰하지 않으려면 저장소 설정을 읽지 않도록 구성한 Provider를 선택하세요."}
-        </div>
-      </div>
-      <Button
-        variant="secondary"
-        data-project-trust="accept"
-        disabled={busy}
-        onClick={async () => {
-          setBusy(true);
-          try {
-            await trustProjectConfig(project, question);
-          } finally {
-            setBusy(false);
-          }
-        }}
-        className="shrink-0 self-start sm:self-center"
+    <div className={cn("@container/trust", className)}>
+      <div
+        data-project-trust={above ? "parent" : "notice"}
+        data-trust-question={question}
+        className="flex flex-col @2xl/trust:flex-row @2xl/trust:items-center gap-2.5 rounded-lg bg-panel2 border border-warning/35 px-3 py-2.5"
       >
-        {busy ? "처리 중…" : TRUST_ACCEPT_LABEL}
-      </Button>
+        <ShieldCheck size={16} className="hidden @2xl/trust:block shrink-0 text-warning" />
+        <div className="min-w-0 flex-1 space-y-0.5 text-left">
+          <div className="text-13 font-medium text-text [overflow-wrap:anywhere]">
+            {above ? `${above.provider}에서 상위 프로젝트 ‘${project.name}’의 설정 신뢰가 필요합니다` : title}
+          </div>
+          {above && <code className="block text-12 text-dim break-all">{above.path}</code>}
+          <div className="text-12 text-dim leading-relaxed">
+            {above && (question === "claude" ? "Claude Code는 상위 폴더의 설정도 읽습니다. " : "에이전트는 상위 폴더의 설정도 읽습니다. ")}
+            {body}
+            {above?.alternative && " 신뢰하지 않으려면 저장소 설정을 읽지 않도록 구성한 Provider를 선택하세요."}
+          </div>
+        </div>
+        <Button
+          variant="secondary"
+          data-project-trust="accept"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await trustProjectConfig(project, question);
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="shrink-0 self-start @2xl/trust:self-center"
+        >
+          {busy ? "처리 중…" : TRUST_ACCEPT_LABEL}
+        </Button>
+      </div>
     </div>
   );
 }

@@ -45,15 +45,3 @@ export async function setProjectFavorite(project: Project, favorite: boolean): P
     return false;
   }
 }
-
-/** The Daemon blocks the unregistration when work is running; its reason is shown. */
-export async function unregisterProject(project: Project): Promise<boolean> {
-  try {
-    await api(`/api/projects/${encodeURIComponent(project.id)}`, { method: "DELETE" });
-    toast(`"${project.name}" 등록을 해제했습니다. 로컬 파일과 대화 기록은 보존됩니다.`, "info");
-    return true;
-  } catch (err) {
-    toast("등록 해제 차단됨", "error", err instanceof ApiError ? err.message : undefined);
-    return false;
-  }
-}

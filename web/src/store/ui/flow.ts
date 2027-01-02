@@ -1,4 +1,5 @@
 import type { CommandRun, ProjectWorktree, PullCheck, PullRequest } from "../../lib/flow";
+import type { ProjectRemoval } from "../../lib/wire.gen";
 import type { UISlice } from "./state";
 
 /** A run of a check the user registered, or what GitHub checked on a pull request. */
@@ -21,8 +22,11 @@ export type FlowDialog =
   | { kind: "merge"; workspace: string; task?: string }
   /** A prompt about a failed check, to be looked at and sent. */
   | { kind: "failure"; workspace: string; failed: FailedCheck; session?: string }
-  | { kind: "worktrees"; project: string }
-  | { kind: "reclaim"; worktree: ProjectWorktree };
+  /** `then`: what it was opened from, which comes back when it is closed. */
+  | { kind: "worktrees"; project: string; then?: FlowDialog }
+  | { kind: "reclaim"; worktree: ProjectWorktree; then?: FlowDialog }
+  /** Taking a Project off the list, or one Workspace of it. `look`: what was just found in its way. */
+  | { kind: "removal"; project: string; workspace?: string; look?: ProjectRemoval };
 
 export interface FlowSlice {
   flowDialog: FlowDialog | null;

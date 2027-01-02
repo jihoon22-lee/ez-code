@@ -32,6 +32,7 @@ export type ApiErrorCode =
   | "git-conflict"
   | "git-dirty"
   | "project-delete-active"
+  | "removal-changed"
   | "invalid-open-token"
   | "invalid-pair-code";
 
@@ -81,6 +82,10 @@ export const DEFAULT_TIMEOUT_MS = 60_000;
 const CALL_LIMITS: { method: string; path: RegExp; ms: number }[] = [
   // Registering a project may clone its repository (5 minutes on the Daemon).
   { method: "POST", path: /^\/api\/projects(\/new)?$/, ms: 330_000 },
+  // Every Provider is asked about every folder of the Project, for 20 s at the
+  // most. Ending it asks again, and closes what is open there.
+  { method: "GET", path: /^\/api\/projects\/[^/]+\/removal$/, ms: 90_000 },
+  { method: "POST", path: /^\/api\/projects\/[^/]+\/removal$/, ms: 150_000 },
   // Start, stop and restart wait for the Native process (40 s to be ready).
   { method: "POST", path: /^\/api\/providers\/[^/]+\/[^/]+$/, ms: 120_000 },
   // Push, pull and fetch talk to a remote (45 s on the Daemon).

@@ -76,6 +76,10 @@ const CATALOG: Record<ResolvedLocale, Partial<Record<ApiErrorCode, ErrorCopy>>> 
       title: "실행 중인 세션이 있어 등록을 해제할 수 없습니다",
       detail: "실행 중인 세션이나 응답 대기 요청을 먼저 마무리하세요.",
     },
+    "removal-changed": {
+      title: "등록을 해제하지 않았습니다",
+      detail: "그사이 달라진 것이 있습니다. 다시 확인한 뒤 해제하세요.",
+    },
     "invalid-open-token": {
       title: "일회용 접속 토큰이 만료되었습니다",
       detail: "터미널에서 ./scripts/dev open을 다시 실행해 새 링크를 여세요.",
@@ -153,6 +157,10 @@ const CATALOG: Record<ResolvedLocale, Partial<Record<ApiErrorCode, ErrorCopy>>> 
     "project-delete-active": {
       title: "Cannot unregister while sessions are running",
       detail: "Finish running sessions or pending approval requests before unregistering this project.",
+    },
+    "removal-changed": {
+      title: "Not unregistered",
+      detail: "Something changed in the meantime. Look again before you unregister.",
     },
     "invalid-open-token": {
       title: "One-time open token expired",
