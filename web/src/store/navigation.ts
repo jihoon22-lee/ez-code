@@ -21,6 +21,7 @@ import { flushSync } from "react-dom";
 import { allTabs, focusedTab, focusedView, visibleKeys } from "../lib/pane-layout";
 import { openCovers, watchCovers, type Cover } from "../ui/covers";
 import { useAppStore } from "./app-store";
+import { titleScreen } from "./page-title";
 import { sessionSurvival } from "./removed-sessions";
 import { addressOf, parseRoute, routeOf, type Route } from "./route";
 import { toast } from "./toast-store";
@@ -224,6 +225,7 @@ export function startNavigation(env: NavigationEnv = browser()): () => void {
       if (!step || (now.address === entry.address && covers > entry.depth && !env.pressed())) {
         was = now;
         taking = "";
+        titleScreen(now.route.view);
         return;
       }
       if ("go" in step) {

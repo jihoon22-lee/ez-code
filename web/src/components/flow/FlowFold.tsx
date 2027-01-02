@@ -20,7 +20,7 @@ export function FlowFold({ workspace, session }: { workspace: string; session?: 
   return (
     // For a finger the heading is a row of its own, so far from the first button
     // below it that neither takes a touch meant for the other.
-    <section aria-label="변경과 PR" className="space-y-1.5 touch:space-y-[12px]">
+    <div role="group" aria-label="변경과 PR" className="space-y-1.5 touch:space-y-[12px]">
       {/* It can take the focus of its button for the next step when that goes. */}
       <div tabIndex={-1} className="flex items-center gap-2">
         <button
@@ -37,6 +37,6 @@ export function FlowFold({ workspace, session }: { workspace: string; session?: 
         {folded && <NextStep workspace={workspace} />}
       </div>
       {!folded && <FlowCard workspace={workspace} session={session} />}
-    </section>
+    </div>
   );
 }

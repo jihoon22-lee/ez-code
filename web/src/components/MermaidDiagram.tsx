@@ -208,6 +208,8 @@ function MermaidDiagram({
         </div>
       ) : svg ? (
         <div
+          // Mermaid names a picture only by an `accTitle` of its source.
+          ref={(box) => { box?.querySelector("svg:not([aria-labelledby])")?.setAttribute("aria-label", title || "다이어그램"); }}
           data-mermaid-svg
           className="p-3 overflow-x-auto flex justify-center [&_svg]:max-w-full [&_svg]:h-auto"
           dangerouslySetInnerHTML={{ __html: svg }}

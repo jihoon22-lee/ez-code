@@ -19,7 +19,7 @@ const ui = () => useUI.getState();
  * written meanwhile, and WebKit a second go(): both are mistakes here.
  */
 function browser(start = "/", before: { href: string; state: unknown }[] = []) {
-  let entries = [...before, { href: start, state: null as unknown }];
+  let entries: { href: string; state: unknown; title?: string }[] = [...before, { href: start, state: null }];
   let at = entries.length - 1;
   let moving = false;
   const listeners = new Set<() => void>();
@@ -37,7 +37,10 @@ function browser(start = "/", before: { href: string; state: unknown }[] = []) {
     /** Steps by the page itself. */
     moves: 0,
   };
+  // The entry the browser is on is called what the page was last called on it.
+  const named = () => void (entries[at].title = document.title);
   const move = (by: number, ours: boolean) => {
+    named();
     if (ours && moving) world.mistakes.push("go() while one is on its way");
     if (ours) world.moves++;
     moving = true;
@@ -61,6 +64,7 @@ function browser(start = "/", before: { href: string; state: unknown }[] = []) {
           return entries[at].state;
         },
         pushState: (state: unknown, _: string, url: string) => {
+          named();
           entries = [...entries.slice(0, at + 1), write(state, url)];
           at++;
         },
@@ -83,6 +87,11 @@ function browser(start = "/", before: { href: string; state: unknown }[] = []) {
     },
     /** The addresses, the one the browser is on in brackets. */
     list: () => entries.map(({ href }, i) => (i === at ? `[${href}]` : href)).join(" "),
+    /** What the browser's list of them says. */
+    titles: () => {
+      named();
+      return entries.map(({ title }) => title);
+    },
     /** The user's own button. */
     back: async (by = 1) => {
       move(-by, false);
@@ -177,6 +186,20 @@ describe("the screens", () => {
     await b.forward();
     expect(ui().layout.left.active).toBe("oc~a");
     expect(b.list()).toBe("/?view=overview [/?session=oc~a] /?view=work&tab=board /?session=oc~b");
+  });
+
+  it("have their names in the browser's list of them, and nothing of what is on them", async () => {
+    const b = await begin();
+    await press(() => ui().openSession("oc~a"));
+    await press(() => ui().openSchedules());
+    await press(() => ui().openSession("oc~b"));
+    const names = ["전체 프로젝트", "세션", "예약", "세션"].map((name) => `${name} · ez-code`);
+    expect(b.titles()).toEqual(names);
+    await b.back(2);
+    expect(document.title).toBe(names[1]);
+    await b.forward();
+    expect(document.title).toBe(names[2]);
+    expect(b.titles()).toEqual(names);
   });
 
   it("are told apart only by what the address says", async () => {

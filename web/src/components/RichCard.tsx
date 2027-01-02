@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -80,13 +80,13 @@ function toneStyles(tone?: SurfaceTone) {
 function severityMeta(sev?: SurfaceSeverity): { label: string; cls: string } {
   switch (sev) {
     case "critical":
-      return { label: "CRITICAL", cls: "bg-danger/20 text-danger" };
+      return { label: "CRITICAL", cls: "bg-danger/10 text-danger" };
     case "high":
-      return { label: "HIGH", cls: "bg-danger/15 text-danger" };
+      return { label: "HIGH", cls: "bg-danger/10 text-danger" };
     case "medium":
       return { label: "MEDIUM", cls: "bg-warning/15 text-warning" };
     case "low":
-      return { label: "LOW", cls: "bg-accent/15 text-accent" };
+      return { label: "LOW", cls: "bg-accent/10 text-accent" };
     case "info":
       return { label: "INFO", cls: "bg-panel3 text-dim" };
     default:
@@ -159,6 +159,7 @@ export const RichCard = memo(function RichCard({
   const [typed, setTyped] = useState(() => ({ key: draftKey, entered: formDrafts.get(draftKey) ?? NOTHING_ENTERED }));
   const entered = typed.key === draftKey ? typed.entered : formDrafts.get(draftKey) ?? NOTHING_ENTERED;
   const fields = doc?.kind === "form" ? doc.fields : undefined;
+  const formId = useId();
   const formValues = useMemo(() => formValuesFor(fields ?? NO_FIELDS, entered), [fields, entered]);
   const setField = (id: string, value: string) => {
     const next = { ...(formDrafts.get(draftKey) ?? entered), [id]: value };
@@ -240,8 +241,10 @@ export const RichCard = memo(function RichCard({
           </div>
         ) : doc.kind === "form" && doc.fields && (entry.state === "pending" || (inline && Boolean(onInlineAction))) ? (
           <form onSubmit={submitForm} data-answer-route={inline ? "inline" : answerRoute} className="space-y-3">
-            {doc.fields.map((field) => {
+            {doc.fields.map((field, i) => {
               const isRequired = field.required !== false;
+              // By number: an ID the agent made up may hold a space.
+              const named = `${formId}-${i}`;
               if (field.type === "checkbox") {
                 return (
                   <label key={field.id} className="flex items-center gap-2.5 touch:min-h-[44px] text-text cursor-pointer">
@@ -260,10 +263,11 @@ export const RichCard = memo(function RichCard({
                 return (
                   <div key={field.id} className="space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <label className="font-medium text-text">{field.label}</label>
+                      <label htmlFor={named} className="font-medium text-text">{field.label}</label>
                       <span className="font-mono text-text tabular-nums">{Number.isFinite(numVal) ? numVal : field.min}</span>
                     </div>
                     <input
+                      id={named}
                       type="range"
                       min={field.min}
                       max={field.max}
@@ -278,8 +282,9 @@ export const RichCard = memo(function RichCard({
               if (field.type === "textarea") {
                 return (
                   <div key={field.id} className="space-y-1.5">
-                    <label className="block font-medium text-text">{field.label}</label>
+                    <label htmlFor={named} className="block font-medium text-text">{field.label}</label>
                     <textarea
+                      id={named}
                       rows={3}
                       value={formValues[field.id] ?? ""}
                       onChange={(e) => setField(field.id, e.target.value)}
@@ -294,8 +299,8 @@ export const RichCard = memo(function RichCard({
                 const chosen = (formValues[field.id] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
                 return (
                   <div key={field.id} className="space-y-1.5">
-                    <div className="font-medium text-text">{field.label}</div>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div id={named} className="font-medium text-text">{field.label}</div>
+                    <div role="group" aria-labelledby={named} className="flex flex-wrap gap-1.5">
                       {field.options.map((opt) => {
                         const active = chosen.includes(opt);
                         return (
@@ -320,8 +325,9 @@ export const RichCard = memo(function RichCard({
               if (field.type === "select" && field.options && field.options.length > 0) {
                 return (
                   <div key={field.id} className="space-y-1.5">
-                    <label className="block font-medium text-text">{field.label}</label>
+                    <label htmlFor={named} className="block font-medium text-text">{field.label}</label>
                     <Select
+                      id={named}
                       value={formValues[field.id] ?? field.options[0]}
                       onChange={(e) => setField(field.id, e.target.value)}
                       className="w-full"
@@ -336,8 +342,8 @@ export const RichCard = memo(function RichCard({
               if (field.options && field.options.length > 0) {
                 return (
                   <div key={field.id} className="space-y-1.5">
-                    <div className="font-medium text-text">{field.label}</div>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div id={named} className="font-medium text-text">{field.label}</div>
+                    <div role="group" aria-labelledby={named} className="flex flex-wrap gap-1.5">
                       {field.options.map((opt) => {
                         const active = formValues[field.id] === opt;
                         return (
@@ -358,8 +364,9 @@ export const RichCard = memo(function RichCard({
               }
               return (
                 <div key={field.id} className="space-y-1.5">
-                  <label className="block font-medium text-text">{field.label}</label>
+                  <label htmlFor={named} className="block font-medium text-text">{field.label}</label>
                   <Input
+                    id={named}
                     value={formValues[field.id] ?? ""}
                     onChange={(e) => setField(field.id, e.target.value)}
                     placeholder={`${field.label} 입력`}
@@ -910,11 +917,11 @@ function BlockView({
                 {/* One width, whatever the mark is: the titles stand in a line. */}
                 <span className="mt-[3px] flex size-[14px] shrink-0 items-center justify-center">
                   {step.status === "done" ? (
-                    <CheckCircle2 size={14} className="text-success" />
+                    <CheckCircle2 role="img" aria-label="완료" size={14} className="text-success" />
                   ) : step.status === "blocked" ? (
-                    <XCircle size={14} className="text-danger" />
+                    <XCircle role="img" aria-label="막힘" size={14} className="text-danger" />
                   ) : step.status === "current" || step.status === "running" ? (
-                    <span className="size-[10px] rounded-full bg-accent animate-pulse" />
+                    <span role="img" aria-label="진행 중" className="size-[10px] rounded-full bg-accent animate-pulse" />
                   ) : (
                     <Circle size={14} className="text-faint" />
                   )}
@@ -982,9 +989,9 @@ function BlockView({
         {block.items.map((it, idx) => (
           <div key={idx} className="flex items-start gap-2">
             {it.done ? (
-              <CheckSquare size={14} className="text-success shrink-0 mt-[3px]" />
+              <CheckSquare role="img" aria-label="완료" size={14} className="text-success shrink-0 mt-[3px]" />
             ) : (
-              <Square size={14} className="text-faint shrink-0 mt-[3px]" />
+              <Square role="img" aria-label="남음" size={14} className="text-faint shrink-0 mt-[3px]" />
             )}
             <span className={it.done ? "text-dim line-through" : "text-text"}>{it.label}</span>
           </div>

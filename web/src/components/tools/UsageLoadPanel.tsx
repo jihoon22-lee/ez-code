@@ -18,7 +18,7 @@ function Section({ title, children, action }: { title: string; children: React.R
   return (
     <section className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-12 font-semibold text-text">{title}</h3>
+        <h2 className="text-12 font-semibold text-text">{title}</h2>
         {action}
       </div>
       {children}

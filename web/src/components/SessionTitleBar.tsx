@@ -100,6 +100,8 @@ export const SessionTitleBar = memo(function SessionTitleBar({
 
   return (
     <div data-session-title className={isDesktop ? "h-[38px] pointer-coarse:h-[44px] pl-4 pr-2 flex items-center gap-2 pointer-coarse:gap-[12px] shrink-0" : `${PHONE_LINE} gap-[6px] pr-[6px]`}>
+      {/* To be seen it is in the tab. On a phone it is in this line. */}
+      {isDesktop && <h1 className="sr-only">{session.title || UNTITLED}</h1>}
       {renaming ? (
         <TitleForm key={session.key} session={session} leave={() => menuButton.current?.focus()} />
       ) : isDesktop ? (

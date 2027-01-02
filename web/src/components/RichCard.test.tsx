@@ -151,3 +151,45 @@ describe("RichCard extended A2UI blocks", () => {
     expect(filter).not.toBeNull();
   });
 });
+
+describe("the form of a card", () => {
+  it("ties each label to its field, also where the agent's IDs hold a space", () => {
+    const card = mountCard({
+      id: "f1", session: "oc~1", message: "m1", kind: "form", title: "배포 설정", fallback: "", state: "pending", created: 1,
+      document: {
+        kind: "form", title: "배포 설정", fallback: "",
+        fields: [
+          { id: "retry count", label: "재시도 횟수", type: "slider", min: 1, max: 9 },
+          { id: "why", label: "이유", type: "textarea" },
+          { id: "where", label: "환경", type: "select", options: ["개발", "운영"] },
+          { id: "name", label: "이름" },
+          { id: "who else", label: "함께 볼 사람", type: "multiselect", options: ["가", "나"] },
+          { id: "how", label: "방식", options: ["바로", "나중"] },
+        ],
+      },
+    } as GeneratedSurfaceEntry);
+    const fields = [...card.querySelectorAll<HTMLInputElement>("input, textarea, select")];
+    expect(fields.map((field) => [...field.labels!].map((label) => label.textContent))).toEqual([["재시도 횟수"], ["이유"], ["환경"], ["이름"]]);
+    const groups = [...card.querySelectorAll('form [role="group"]')];
+    expect(groups.map((group) => document.getElementById(group.getAttribute("aria-labelledby")!)!.textContent)).toEqual(["함께 볼 사람", "방식"]);
+    expect(groups.map((group) => group.textContent)).toEqual(["가나", "바로나중"]);
+  });
+
+  it("says in words what the marks of steps and lists show", () => {
+    const card = mountCard({
+      id: "w1", session: "oc~1", message: "m1", kind: "panel", title: "배포", fallback: "", state: "ready", created: 1,
+      document: {
+        kind: "panel", title: "배포", fallback: "",
+        blocks: [
+          { kind: "workflow", label: "순서", steps: [
+            { title: "빌드", status: "done" }, { title: "시험", status: "current" }, { title: "승인", status: "blocked" }, { title: "배포" },
+          ] },
+          { kind: "checklist", label: "확인", items: [{ label: "문서", done: true }, { label: "공지", done: false }] },
+        ],
+      },
+    } as GeneratedSurfaceEntry);
+    const says = (row: Element) => row.querySelector("[role=img]")?.getAttribute("aria-label");
+    expect([...card.querySelectorAll("li")].map(says)).toEqual(["완료", "진행 중", "막힘", undefined]);
+    expect([...card.querySelectorAll('[data-a2ui-block="checklist"] [role=img]')].map((mark) => mark.getAttribute("aria-label"))).toEqual(["완료", "남음"]);
+  });
+});

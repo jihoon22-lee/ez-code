@@ -66,7 +66,7 @@ it("restores a session and returns to the overview without changing the user's s
   await click("찾기");
   const filter = get<HTMLInputElement>('[aria-label="프로젝트와 세션 찾기"]');
   await input(filter, "점검");
-  await click("전체 프로젝트로 이동");
+  await click("ez-code, 전체 프로젝트로 이동");
   expect(useUI.getState().mainView).toBe("overview");
   expect(connectEventStream).toHaveBeenLastCalledWith([]);
   expect(filter.value).toBe("점검");
@@ -74,7 +74,7 @@ it("restores a session and returns to the overview without changing the user's s
   expect(useUI.getState().sidebarQuery).toBe("");
   await click("새 세션");
   expect(useUI.getState().mainView).toBe("draft");
-  await click("전체 프로젝트로 이동");
+  await click("ez-code, 전체 프로젝트로 이동");
   expect(document.title).toBe("ez-code");
 });
 
@@ -89,7 +89,7 @@ it("keeps the tools in the project when a session goes with its worktree, and on
   await render(<AppShell />);
   await settle();
   expect(place().querySelector("select")?.value).toBe(made.id);
-  await click("전체 프로젝트로 이동");
+  await click("ez-code, 전체 프로젝트로 이동");
   expect(place().textContent).toContain("결제");
   expect(place().querySelector("select")?.value).toBe(made.id);
   act(() => useUI.getState().openSession(here.key));

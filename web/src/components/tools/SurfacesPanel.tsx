@@ -100,7 +100,7 @@ function PanelSection({
 }) {
   return (
     <section className="space-y-2">
-      <h3 className="truncate text-12 font-semibold text-dim" title={title}>{title}</h3>
+      <h2 className="truncate text-12 font-semibold text-dim" title={title}>{title}</h2>
       {panels.length === 0 ? (
         <p className="text-12 text-faint">표시된 화면이 없습니다.</p>
       ) : (

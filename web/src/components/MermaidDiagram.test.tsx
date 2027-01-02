@@ -76,6 +76,21 @@ it("keeps light and dark results separate and copies the source instead of its S
   expect(document.body.textContent).not.toContain("복사됨");
 });
 
+it("gives the picture the name that stands above it, unless its source names it", async () => {
+  const names = () => [...document.querySelectorAll("[data-mermaid-svg] svg")].map((svg) => svg.getAttribute("aria-label"));
+  await render(<><MermaidDiagram source="named-1" title="결제 흐름" /><MermaidDiagram source="named-2" /></>);
+  await vi.waitFor(() => expect(names()).toEqual(["결제 흐름", "다이어그램"]));
+  // Its own title, which Mermaid ties to it. Shown anew after its source, the picture is named again.
+  diagram.render.mockResolvedValueOnce({ svg: '<svg aria-labelledby="own"><title id="own">카드사 응답</title></svg>' });
+  await show("named-3");
+  await vi.waitFor(() => expect(names()).toEqual([null]));
+  await show("named-2");
+  await click("원본");
+  expect(names()).toEqual([]);
+  await click("다이어그램");
+  expect(names()).toEqual(["다이어그램"]);
+});
+
 it("recovers after a render failure, including another attempt at the failed source", async () => {
   diagram.render.mockRejectedValueOnce(new Error("syntax"));
   await show("bad");

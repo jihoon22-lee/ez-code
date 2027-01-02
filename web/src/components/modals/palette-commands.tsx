@@ -30,7 +30,7 @@ import {
 import type { PaletteGroup, PaletteText } from "../../lib/palette-results";
 import { focusedTab } from "../../lib/pane-layout";
 import { dockTerm, PANE_TERMS } from "../../lib/pane-terms";
-import { GROUP_LABEL } from "../../lib/progress";
+import { SCREEN_NAME } from "../../lib/screen-names";
 import { PROJECT_PARTS, SETTINGS_PARTS } from "../../lib/settings-parts";
 import { shortcutLabel } from "../../lib/shortcuts";
 import type { Project } from "../../lib/types";
@@ -65,14 +65,14 @@ const START: Group = {
 
 const SCREENS: PaletteRow[] = [
   { id: "overview", label: "전체 프로젝트", about: "모든 프로젝트의 세션 상태", icon: <LayoutGrid size={ICON} />, onSelect: () => ui().openOverview() },
-  { id: "attention", label: GROUP_LABEL.reply, about: "승인과 질문에 답하기", icon: <Bell size={ICON} />, onSelect: () => ui().setAttentionOpen(true) },
-  { id: "running", label: GROUP_LABEL.working, about: "지금 실행 중인 세션", icon: <Activity size={ICON} />, onSelect: () => ui().openCollection("running") },
-  { id: "review", label: GROUP_LABEL.done, about: "끝났거나 실패한 세션", icon: <CircleCheck size={ICON} />, onSelect: () => ui().openCollection("review") },
-  { id: "work", label: "작업과 메모", about: "목록, 보드, 달력, 메모", icon: <ListTodo size={ICON} />, onSelect: () => ui().openWork() },
-  { id: "schedules", label: "예약", about: "정한 시각에 보낼 메시지와 맡길 작업", icon: <CalendarClock size={ICON} />, onSelect: () => ui().openSchedules() },
-  { id: "usage", label: "사용량", about: "토큰, 비용, 예산, 사용 한도", icon: <BarChart3 size={ICON} />, onSelect: () => ui().openUsage() },
-  { id: "diagnostics", label: "진단", about: "Daemon과 Provider의 상태, 최근 문제", icon: <Stethoscope size={ICON} />, onSelect: () => ui().openDiagnostics() },
-  { id: "providers", label: "Provider 관리", about: "에이전트 CLI 등록, 시작과 종료, 로그", icon: <Server size={ICON} />, onSelect: () => ui().openProviders() },
+  { id: "attention", label: SCREEN_NAME.attention, about: "승인과 질문에 답하기", icon: <Bell size={ICON} />, onSelect: () => ui().setAttentionOpen(true) },
+  { id: "running", label: SCREEN_NAME.running, about: "지금 실행 중인 세션", icon: <Activity size={ICON} />, onSelect: () => ui().openCollection("running") },
+  { id: "review", label: SCREEN_NAME.review, about: "끝났거나 실패한 세션", icon: <CircleCheck size={ICON} />, onSelect: () => ui().openCollection("review") },
+  { id: "work", label: SCREEN_NAME.work, about: "목록, 보드, 달력, 메모", icon: <ListTodo size={ICON} />, onSelect: () => ui().openWork() },
+  { id: "schedules", label: SCREEN_NAME.schedules, about: "정한 시각에 보낼 메시지와 맡길 작업", icon: <CalendarClock size={ICON} />, onSelect: () => ui().openSchedules() },
+  { id: "usage", label: SCREEN_NAME.usage, about: "토큰, 비용, 예산, 사용 한도", icon: <BarChart3 size={ICON} />, onSelect: () => ui().openUsage() },
+  { id: "diagnostics", label: SCREEN_NAME.diagnostics, about: "Daemon과 Provider의 상태, 최근 문제", icon: <Stethoscope size={ICON} />, onSelect: () => ui().openDiagnostics() },
+  { id: "providers", label: SCREEN_NAME.providers, about: "에이전트 CLI 등록, 시작과 종료, 로그", icon: <Server size={ICON} />, onSelect: () => ui().openProviders() },
 ];
 
 /** `project` is the one whose settings can be found. */
