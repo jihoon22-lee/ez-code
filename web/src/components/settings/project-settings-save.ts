@@ -99,7 +99,7 @@ export class ProjectSettingsSaver {
       if (name !== undefined && !name.trim()) this.#set({ draft: withoutName(this.#state.draft) });
       const { draft } = this.#state;
       const { conflicts, body, dirty } = settingsForm(draft, settled(this.#state, project));
-      // After an answer that did not come, the Daemon may turn out to have it all.
+      // Another window was first, and the user has taken back meanwhile what was to go again.
       if (!dirty) return void (turns && this.#set({ kept: true }));
       if (conflicts.length) return this.#tell(NOT_KEPT, "다른 창에서 같은 설정을 먼저 바꿨습니다.", project.name);
       this.#set({ draft: emptySettings, sent: draft });

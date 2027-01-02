@@ -279,7 +279,7 @@ test("렌더 중 오류: 세션 화면과 도구 패널은 그 자리에만 오�
   await page.unroute(gitOf0, brokenGit);
   await s.openSession(s.b);
   await expect(gitCrash).toHaveCount(0);
-  await expect(page.getByText("최근 커밋", { exact: true })).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText("최근 커밋 (1)", { exact: true })).toBeVisible({ timeout: 15000 });
 });
 
 test("체크포인트 복원 실패: 파일이 두 시점으로 섞이면 안내가 대화 위에 남고, 새로고침 뒤에도 보이며, 복원 취소로 사라진다", async ({ page }) => {

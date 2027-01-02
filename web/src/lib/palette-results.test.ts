@@ -95,7 +95,12 @@ describe("the order of the command palette", () => {
       group("sessions", row("설정 화면 정리"), row("다른 이야기")),
     ];
     expect(order(groups, " 설정 ")).toEqual([["screens", "설정"], ["sessions", "설정 화면 정리"], ["files", "settings.ts"]]);
-    expect(order(groups, "")).toEqual([["files", "settings.ts"], ["screens", "예약", "설정"], ["sessions", "설정 화면 정리", "다른 이야기"]]);
+    expect(order([group("tasks"), ...groups], "")).toEqual([["files", "settings.ts"], ["screens", "예약", "설정"], ["sessions", "설정 화면 정리", "다른 이야기"]]);
+  });
+
+  it("takes a row that is called just like the query for the best, in capitals or not", () => {
+    const groups = [group("screens", row("GitHub")), group("sessions", row("github", { score: 1 }))];
+    expect(order(groups, "github")).toEqual([["screens", "GitHub"], ["sessions", "github"]]);
   });
 
   it("finds a row by what is said about it and by words it does not show, after those that are called so", () => {

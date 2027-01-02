@@ -29,8 +29,11 @@ export function settingsDisplay(value: string | boolean) {
 export function settingsForm(draft: SettingsDraft, current: Settings) {
   const { changes, expected } = draft;
   // Hold a model or mode under the provider it was selected for, even if
-  // another browser changes the provider before this edit is submitted.
-  const values = { ...current, defaultProvider: expected.defaultProvider ?? current.defaultProvider, ...changes };
+  // another browser changes the provider before this edit is submitted. What
+  // that browser set for its provider says nothing about this one.
+  const provider = expected.defaultProvider ?? current.defaultProvider;
+  const own = provider === current.defaultProvider ? current : { ...current, defaultProvider: provider, defaultModel: "", defaultAgent: "" };
+  const values = { ...own, ...changes };
   const compared = { ...expected };
   const conflicts = (Object.keys(expected) as Key[]).filter((key) => {
     // Both windows may have chosen exactly the same setting.

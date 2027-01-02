@@ -138,9 +138,10 @@ test("창을 좁히고 넓혀도 설정이 남고, 고르지 않은 구역은 �
   await expect(page.locator('[data-settings="names"]')).toBeVisible();
   await page.getByRole("button", { name: /^알림/ }).click();
   await expect(title(page)).toHaveText("알림");
+  // The part gets an entry of its own only while the window is narrow, and that a moment after the press.
+  await expectAt(page, "/?view=settings&part=notify");
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(page.getByRole("navigation", { name: "설정 목록" }).getByRole("button", { name: "알림", exact: true })).toHaveAttribute("aria-current", "page");
-  await expectAt(page, "/?view=settings&part=notify");
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(title(page)).toHaveText("알림");
   await atRest(page);

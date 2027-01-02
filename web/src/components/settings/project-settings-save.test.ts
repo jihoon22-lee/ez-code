@@ -73,11 +73,40 @@ it("leaves a text that is being typed out of the request that is on its way and 
   expect(body(1)).toEqual({ name: "쓰는 중", expected: { name: "팀 노트" } });
 });
 
-it("keeps the name a Project has when its field is left empty", async () => {
+it("keeps the name a Project has when its field is left empty or as it was", async () => {
   saver.type({ name: "  " });
   await saver.save();
-  expect(writes()).toHaveLength(0);
   expect(shown().name).toBe("팀 노트");
+  saver.type({ name: "팀 노트 2" });
+  saver.type({ name: "팀 노트" });
+  await saver.save();
+  expect(writes()).toHaveLength(0);
+});
+
+it("keeps what was chosen last when the request before it fails, over the value it all began with", async () => {
+  const slow = pending<unknown>();
+  answer = () => slow.promise;
+  const done = saver.choose({ name: "가" });
+  void saver.choose({ name: "나" });
+  slow.resolve(new Response("저장소가 바쁩니다.", { status: 500 }));
+  await done;
+  expect(saver.get()).toMatchObject({ error: "저장하지 못했습니다. 저장소가 바쁩니다.", kept: false });
+  expect(shown().name).toBe("나");
+  answer = () => ({});
+  await saver.save();
+  expect(body(1)).toEqual({ name: "나", expected: { name: "팀 노트" } });
+});
+
+it("has nothing to send again for a choice that was taken back while another window was first", async () => {
+  const slow = pending<unknown>();
+  answer = () => slow.promise;
+  const done = saver.choose({ favorite: true });
+  void saver.choose({ favorite: false });
+  slow.resolve(first({ defaultModel: "mock/two" }));
+  await done;
+  expect(writes()).toHaveLength(1);
+  expect(shown()).toMatchObject({ favorite: false, defaultModel: "mock/two" });
+  expect(saver.get()).toMatchObject({ kept: true, error: "" });
 });
 
 it("goes again by itself where another window changed something else, but not without end", async () => {
@@ -138,6 +167,12 @@ it("tells by a toast what fails after the settings were left", async () => {
   slow.resolve(new Response("Project를 저장하지 못했습니다.", { status: 500 }));
   await done;
   expect(said()).toMatchObject([{ title: "‘팀 노트’의 설정을 저장하지 못했습니다", detail: "Project를 저장하지 못했습니다." }]);
+  // With the settings on the screen again, it stands there.
+  saver.enter();
+  answer = () => new Response("아직 저장하지 못했습니다.", { status: 500 });
+  await saver.save();
+  expect(saver.get().error).toBe("저장하지 못했습니다. 아직 저장하지 못했습니다.");
+  expect(said()).toHaveLength(1);
 });
 
 it("stops without a word for a Project that is gone", async () => {

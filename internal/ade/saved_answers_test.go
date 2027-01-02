@@ -111,10 +111,14 @@ func TestAProviderThatCannotBeAskedIsNamed(t *testing.T) {
 	f := newScopeFixture(t)
 	f.s.savedAnswerRoutes(f.mux)
 	f.saveGrants(obj{"id": "psv_test", "projectID": "p", "action": "bash", "resource": "go test *"})
-	// "off" is registered and does not run, "broken" does not answer, "acp" keeps no such answers.
+	// "off" is registered and does not run, whoever has its address now, "broken"
+	// does not answer, and "acp" keeps no such answers.
 	for id, lifecycle := range map[string]string{"off": "stopped", "broken": "running", "acp": "running"} {
-		p := &Provider{Config: Config{ID: id, Protocol: "v2", Profile: f.p.Profile}, address: "http://127.0.0.1:1", client: f.p.client}
-		if id == "acp" {
+		p := &Provider{Config: Config{ID: id, Protocol: "v2", Profile: f.p.Profile}, address: f.p.address, client: f.p.client}
+		switch id {
+		case "broken":
+			p.address = "http://127.0.0.1:1"
+		case "acp":
 			p.Protocol = "acp"
 		}
 		f.s.providers[id] = p

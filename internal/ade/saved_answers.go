@@ -55,19 +55,16 @@ func savedPermissions(ctx context.Context, scoped *Provider, directory string) (
 }
 
 // savedAnswersAt lists what p keeps for project. ok is false when it could not
-// be asked at one of its folders: nothing is asked before the user has accepted
-// what the repository brings along, since asking has it read that.
+// be asked at one of its folders. Before the user has accepted what the
+// repository brings along that is so too: asking would have p read it, and the
+// call is refused.
 func (s *State) savedAnswersAt(ctx context.Context, p *Provider, project Project) (found []savedAnswer, ok bool) {
 	if s.onlineProvider(p.ID) == nil {
 		return nil, false
 	}
 	seen := map[string]bool{}
 	for _, ws := range project.Workspaces {
-		scoped := p.inWorkspace(project.ID, ws)
-		if scoped.configUntrusted() {
-			return nil, false
-		}
-		saved, err := savedPermissions(ctx, scoped, ws.Directory)
+		saved, err := savedPermissions(ctx, p.inWorkspace(project.ID, ws), ws.Directory)
 		if err != nil {
 			return nil, false
 		}
