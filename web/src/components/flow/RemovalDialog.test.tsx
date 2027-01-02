@@ -5,7 +5,7 @@ import { componentFixture, pending, project, provider, session, type Call } from
 import type { ProjectWorktree } from "../../lib/flow";
 import type { Project } from "../../lib/types";
 import type { ProjectRemoval, RemovalBlock } from "../../lib/wire.gen";
-import { useAppStore } from "../../store/app-store";
+import { connectEventStream, disconnectEventStream, useAppStore } from "../../store/app-store";
 import { editorBuffers } from "../../store/editor-buffers";
 import { useToasts } from "../../store/toast-store";
 import { getFocusedSessionKey, useUI } from "../../store/ui-store";
@@ -144,6 +144,41 @@ describe("what holds it back", () => {
     expect(button("등록 해제").disabled).toBe(false);
   });
 
+  it("looks again for what it depends on, and for nothing else", async () => {
+    let stream!: EventTarget;
+    vi.stubGlobal("EventSource", class extends EventTarget {
+      static OPEN = 1;
+      readyState = 1;
+      constructor() { super(); stream = this; }
+      close() { this.readyState = 2; }
+    });
+    connectEventStream([session.key]);
+    const tell = async (type: string, data: unknown) => {
+      await act(async () => { stream.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data) })); });
+      await pass(600);
+    };
+    try {
+      await open();
+      expect(looks()).toBe(1);
+      await tell("session", { ...session, key: "fixture~ses_2", project: "q", status: "running" });
+      expect(looks()).toBe(1);
+      const news: [string, unknown][] = [["queue", { session: session.key }], ["surface-forms", null], ["boundary", { project: "p" }], ["resync", null]];
+      for (const [i, [type, data]] of news.entries()) {
+        await tell(type, data);
+        expect(looks(), type).toBe(i + 2);
+      }
+    } finally {
+      disconnectEventStream();
+    }
+  });
+
+  it("begins with what was just found", async () => {
+    ui().setFlowDialog({ kind: "removal", project: "p", workspace: "t", look: removal({ blocks: [block()] }) });
+    await render(<FlowDialogs />);
+    expect(text()).toContain("일정 점검실행 중");
+    expect(looks()).toBe(0);
+  });
+
   it("goes to the Worktrees and comes back with a new look, also by way of putting one away", async () => {
     const tree: ProjectWorktree = { id: "0a1b2c3d4e", source: "w", workspace: "t", directory: "/topic", status: "ready", branch: "feat" };
     other = ({ url, method }) => (url === "/api/projects/p/worktrees" ? [tree] : url.endsWith("/review") ? { revision: "a".repeat(64), patch: "", applicable: true } : method === "POST" ? { directory: "/kept" } : undefined);
@@ -176,6 +211,10 @@ describe("what holds it back", () => {
     expect(text()).toContain("서버 오류");
     expect(text()).toContain("일정 점검실행 중");
     expect(button("등록 해제").disabled).toBe(true);
+    look = () => pending<unknown>().promise;
+    await click("다시 확인");
+    await click("확인하는 중…"); // It looks already.
+    expect(looks()).toBe(4);
   });
 });
 
@@ -184,6 +223,10 @@ describe("what goes along", () => {
     editorBuffers.select("t", "changed.ts");
     editorBuffers.loaded("t", { path: "changed.ts", content: "old", size: 3 });
     editorBuffers.edit("t", "changed.ts", "new");
+    // Of another Project.
+    editorBuffers.select("x", "other.ts");
+    editorBuffers.loaded("x", { path: "other.ts", content: "old", size: 3 });
+    editorBuffers.edit("x", "other.ts", "new");
     look = () =>
       removal({
         clears: [
@@ -239,19 +282,35 @@ describe("what goes along", () => {
 });
 
 describe("the end of it", () => {
-  it("is said once when the list loses the Project before the answer is there", async () => {
-    const answer = pending<unknown>();
-    end = () => answer.promise;
+  it("leaves only the settings of what is gone", async () => {
+    useAppStore.setState({ projects: [team, { ...project, id: "q", name: "다른 프로젝트", workspaces: [] }] });
+    for (const show of [() => ui().openUsage(), () => ui().openProjectSettings("q")]) {
+      show();
+      const { mainView, projectShown } = ui();
+      await open();
+      await click("등록 해제");
+      expect(ui()).toMatchObject({ flowDialog: null, mainView, projectShown });
+    }
+    expect(toasts()).toHaveLength(2);
+  });
+
+  it.each([
+    ["is there", done],
+    ["got lost", () => { throw new TypeError("network"); }],
+  ])("is said once when the list loses the Project before the answer %s", async (_, then) => {
+    const answer = pending<void>();
+    end = () => answer.promise.then(then);
     await open();
     await click("등록 해제");
-    expect(text()).toContain("해제하는 중…");
+    await click("해제하는 중…"); // Once is enough.
+    expect(writes()).toHaveLength(1);
     await click("닫기"); // It is on its way.
     expect(ui().flowDialog).not.toBeNull();
     await list([]);
     expect(ui().flowDialog).toBeNull();
     expect(toasts()).toEqual([]);
-    await act(async () => answer.resolve(done()));
-    expect(toasts()).toHaveLength(1);
+    await act(async () => answer.resolve());
+    expect(toasts()).toEqual(['"팀 노트" 등록을 해제했습니다']);
   });
 
   it("is not known without an answer, until the list tells", async () => {

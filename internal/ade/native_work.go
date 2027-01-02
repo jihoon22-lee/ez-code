@@ -59,21 +59,16 @@ func (s *State) readWork(ctx context.Context, p *Provider) (map[string]nativeWor
 	}
 	listed := make(map[string]obj, len(list))
 	var running []string
-	hidden := 0
 	s.mu.Lock()
 	for _, item := range list {
 		m := object(item)
 		id := str(m["id"])
 		listed[id] = m
-		switch {
-		case !executing(active[id]) || p.sessionDirectory(m) != p.workspace:
-		case s.importAllows(p.workspaceID, p.ID, id):
+		if executing(active[id]) && p.sessionDirectory(m) == p.workspace {
 			running = append(running, id)
-		default:
-			hidden++
 		}
 	}
-	s.placeGlobalRequests(p, requests, running, hidden)
+	s.placeGlobalRequests(p, requests, running, 0) // One that was not linked is refused below.
 	s.mu.Unlock()
 
 	waits := attentionCounts(requests)

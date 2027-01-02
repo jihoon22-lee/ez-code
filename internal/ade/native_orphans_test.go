@@ -368,6 +368,39 @@ func TestARemovalFindsACommandInADeletedFolder(t *testing.T) {
 	}
 }
 
+func TestALeftCommandIsNamedByItsLeader(t *testing.T) {
+	folder, root := t.TempDir(), t.TempDir()
+	process := func(pid, group int, directory, line string) int {
+		t.Helper()
+		of := filepath.Join(root, strconv.Itoa(pid))
+		if err := errors.Join(
+			os.Mkdir(of, 0o700),
+			os.Symlink(directory, filepath.Join(of, "cwd")),
+			os.WriteFile(filepath.Join(of, "stat"), fmt.Appendf(nil, "%d (a name) S 1 %d%s", pid, group, strings.Repeat(" 0", 20)), 0o600),
+			os.WriteFile(filepath.Join(of, "cmdline"), []byte(strings.ReplaceAll(line, " ", "\x00")+"\x00"), 0o600),
+		); err != nil {
+			t.Fatal(err)
+		}
+		return pid
+	}
+	pids := []int{
+		// Started after the PIDs ran out.
+		process(310, 32000, folder, "node vite"),
+		// Its leader works elsewhere.
+		process(320, 31000, folder, "tail -f log"),
+		process(330, 31000, folder, "sort"),
+		process(31000, 31000, root, "sh -c more"),
+		process(32000, 32000, folder, "npm run dev"),
+	}
+	before := procRoot
+	procRoot = root
+	t.Cleanup(func() { procRoot = before })
+	want := []leftCommand{{320, "tail -f log"}, {32000, "npm run dev"}}
+	if got := commandsAmong(pids, []Workspace{{Directory: folder}}); !slices.Equal(got, want) {
+		t.Errorf("found %v, want %v", got, want)
+	}
+}
+
 func TestNativeProcessIsRecordedUntilItIsReaped(t *testing.T) {
 	workspace := t.TempDir()
 	if err := os.Mkdir(filepath.Join(workspace, "config"), 0700); err != nil {

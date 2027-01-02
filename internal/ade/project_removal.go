@@ -164,8 +164,11 @@ func (s *State) remove(w http.ResponseWriter, r *http.Request, target string, sh
 		refuse(found)
 		return
 	}
+	// The user has decided it: a browser that stops waiting leaves nothing half
+	// done.
+	ctx := context.WithoutCancel(r.Context())
 	workspaces := project.leaving(target)
-	if err := s.endWork(r.Context(), workspaces); err != nil {
+	if err := s.endWork(ctx, workspaces); err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
@@ -197,8 +200,8 @@ func (s *State) remove(w http.ResponseWriter, r *http.Request, target string, sh
 	s.forgetWorkspaceSessions(id, target, workspaces)
 	s.emit("", "projects", s.projectList())
 	s.mu.Unlock()
-	s.forgetLeft(r.Context())
-	s.commands.forget(r.Context())
+	s.forgetLeft(ctx)
+	s.commands.forget(ctx)
 	s.schedules.gone(found.ids("schedule"))
 	s.notifyQueue()
 	w.WriteHeader(http.StatusNoContent)
@@ -213,10 +216,9 @@ func (r projectRemoval) ids(kind string) (ids []string) {
 	return ids
 }
 
-// endWork ends the commands and terminals of Workspaces that go. The user
-// decided that, so a browser that stops waiting does not leave it half done.
+// endWork ends the commands and terminals of Workspaces that go.
 func (s *State) endWork(ctx context.Context, workspaces []Workspace) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removalEndLimit)
+	ctx, cancel := context.WithTimeout(ctx, removalEndLimit)
 	defer cancel()
 	for _, ws := range workspaces {
 		// This also lets go of the reservations nothing came of.

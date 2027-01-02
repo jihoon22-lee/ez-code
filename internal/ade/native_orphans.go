@@ -185,7 +185,7 @@ type leftCommand struct {
 	line string
 }
 
-func commandsAmong(pids []int, workspaces []Workspace) []leftCommand {
+func commandsAmong(pids []int, workspaces []Workspace) (found []leftCommand) {
 	first := map[int]int{} // by process group
 	for _, pid := range pids {
 		directory, err := os.Readlink(filepath.Join(procRoot, strconv.Itoa(pid), "cwd"))
@@ -195,11 +195,12 @@ func commandsAmong(pids []int, workspaces []Workspace) []leftCommand {
 		if err != nil || !runs || !insideWorkspaces(directory, workspaces) && !insideWorkspaces(before, workspaces) {
 			continue
 		}
+		// PIDs start over when they run out: a leader can have a higher one than
+		// what it started.
 		if _, known := first[group]; !known || pid == group {
 			first[group] = pid
 		}
 	}
-	var found []leftCommand
 	for _, pid := range slices.Sorted(maps.Values(first)) {
 		raw, _ := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "cmdline"))
 		line := strings.Join(strings.Fields(strings.ReplaceAll(string(raw), "\x00", " ")), " ")

@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -224,6 +225,7 @@ func TestARemovalSaysEverythingAtOnce(t *testing.T) {
 	agent := saidSession("ses_agent", "살펴보기", f.repo)
 	agent["parentID"] = "ses_ask"
 	sessions := []obj{agent, saidSession("ses_home", "대화", f.repo), saidSession("ses_run", "결제 정리", f.repo), saidSession("ses_ask", "배포 준비", f.repo),
+		saidSession("ses_sent", "보낸 직후", f.repo), saidSession("ses_out", "자료 모으기", f.repo),
 		saidSession("ses_side", "옆 작업", f.linked.Directory), saidSession("ses_far", "먼 작업", "/somewhere/else")}
 	f.said.sessions(sessions...)
 	f.listed(t)
@@ -256,15 +258,22 @@ func TestARemovalSaysEverythingAtOnce(t *testing.T) {
 	run := f.check(t, "전체 검사", "sleep 60")
 	f.s.surfaces.pending["form"] = &pendingSurface{owner: surfaceOwner{Session: "native~ses_ask", Project: "home", Workspace: f.main.ID}}
 	t.Cleanup(func() { delete(f.s.surfaces.pending, "form") })
-	if _, err := f.s.transfers.ask(transferApproval{Session: "native~s1", Kind: "file", Value: "a.txt", SourceWorkspace: f.linked.ID, Target: "home",
-		Items: []transferPart{{Kind: "file", Value: "a.txt", SourceWorkspace: f.linked.ID, Target: "home"}}}, func(string) {}); err != nil {
-		t.Fatal(err)
+	// The one sends a file of this Project to a session of another, the other the
+	// other way round.
+	for session, from := range map[string][2]string{"native~s1": {"home", f.linked.ID}, "native~ses_out": {"proj", "ws"}} {
+		if _, err := f.s.transfers.ask(transferApproval{Session: session, Kind: "file", Value: "a.txt", SourceWorkspace: from[1], Target: from[0],
+			Items: []transferPart{{Kind: "file", Value: "a.txt", SourceWorkspace: from[1], Target: from[0]}}}, func(string) {}); err != nil {
+			t.Fatal(err)
+		}
 	}
+	f.s.mu.Lock()
+	f.s.submitting["native~ses_sent"] = true
+	f.s.mu.Unlock()
 	if _, err := f.db.Exec("INSERT INTO project_access(project,target,kind,created) VALUES('home','far','use',1),('near','home','use',1)"); err != nil {
 		t.Fatal(err)
 	}
 
-	transfer := removalBlock{Kind: "session", Title: "결제 리팩터링", Reason: "다른 프로젝트로 보낼 내용의 승인을 기다림", Session: "native~s1"}
+	transfer := removalBlock{Kind: "session", Title: "결제 리팩터링", Reason: "다른 프로젝트의 내용을 보낼 승인을 기다림", Session: "native~s1"}
 	side := removalBlock{Kind: "session", Title: "옆 작업", Reason: "실행 중", Session: "native~ses_side"}
 	server := removalBlock{Kind: "command", Title: "python -m http.server", Reason: "명령 실행 중", Provider: "native"}
 	laterSchedule := removalClear{ID: "schedule:sch_0000000000000002", Kind: "schedule", Title: "아침 점검을 해 줘", Workspace: f.linked.ID}
@@ -281,8 +290,10 @@ func TestARemovalSaysEverythingAtOnce(t *testing.T) {
 				{Kind: "session", Title: "대화", Reason: "보낸 메시지가 도착했는지 확인하는 중", Session: f.chat.Key},
 				{Kind: "session", Title: "방금 시작", Reason: "실행 중", Session: "native~ses_new"},
 				{Kind: "session", Title: "배포 준비", Reason: "승인 요청 2개 · 질문 1개 · 화면 입력을 기다림", Session: "native~ses_ask"},
+				{Kind: "session", Title: "보낸 직후", Reason: "실행 중", Session: "native~ses_sent"},
 				{Kind: "session", Title: "숨은 작업", Reason: "실행 중", Session: "native~ses_unlisted"},
 				side,
+				{Kind: "session", Title: "자료 모으기", Reason: "다른 프로젝트의 내용을 보낼 승인을 기다림", Session: "native~ses_out"},
 				server,
 				{Kind: "worktree", Title: "feature/login", Reason: "정리하지 않은 Worktree", Workspace: worktree.Workspace},
 			},
@@ -310,7 +321,7 @@ func TestARemovalSaysEverythingAtOnce(t *testing.T) {
 
 	// A page from before says the same in a sentence, and nothing has changed.
 	old := f.call(t, "DELETE", "/api/projects/home/workspaces/"+f.linked.ID, nil)
-	refusedSaying(t, old, 409, "등록을 해제하려면 먼저 끝내거나 지우세요: 결제 리팩터링 (다른 프로젝트로 보낼 내용의 승인을 기다림), 옆 작업 (실행 중), python -m http.server (명령 실행 중), 예약 1개, 보내지 않은 메시지 1개, 터미널 1개")
+	refusedSaying(t, old, 409, "등록을 해제하려면 먼저 끝내거나 지우세요: 결제 리팩터링 (다른 프로젝트의 내용을 보낼 승인을 기다림), 옆 작업 (실행 중), python -m http.server (명령 실행 중), 예약 1개, 보내지 않은 메시지 1개, 터미널 1개")
 	if waiting, registered := f.left(t); waiting != 6 || !registered || len(f.s.terminals.active(f.linked.ID)) != 1 {
 		t.Errorf("after the look %d wait, registered: %v", waiting, registered)
 	}
@@ -418,6 +429,90 @@ func TestMessagesWithoutASessionHoldNoProjectBack(t *testing.T) {
 	}
 }
 
+// What nobody can tell holds a Project back, and why is said where it is known.
+func TestARemovalSaysWhatNobodyCanTell(t *testing.T) {
+	running := obj{"type": "running"}
+	for _, tc := range []struct {
+		name   string
+		active obj
+		form   string // the session a question names
+		reason error  // nil when nothing holds it back
+	}{
+		{"a session that does nothing", obj{"ses_home": obj{"type": "idle"}}, "", nil},
+		{"a question of no session", obj{}, globalSession, errUnplacedRequest},
+		{"a session that was not linked", obj{"ses_apart": running}, "", errUnlinkedSession},
+		{"a session without a folder", obj{"ses_lost": running}, "", errActivityUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRemovalFixture(t)
+			f.said.sessions(saidSession("ses_home", "대화", f.repo), saidSession("ses_apart", "따로 연 세션", f.repo))
+			f.said.say("/api/session/ses_lost", obj{"id": "ses_lost", "title": "어딘가"})
+			f.s.mu.Lock()
+			f.s.imports.filters = map[string]importFilter{f.main.ID: {"native": {"ses_home": true}}}
+			f.s.mu.Unlock()
+			f.said.say("/api/session/active", tc.active)
+			if tc.form != "" {
+				f.said.say("/api/form", []obj{{"id": "frm_1", "sessionID": tc.form}})
+			}
+			want := []removalBlock{}
+			if tc.reason != nil {
+				want = append(want, removalBlock{Kind: "provider", Title: "Native", Reason: tc.reason.Error(), Provider: "native"})
+			}
+			if got := f.look(t, f.main.ID); !slices.Equal(got.Blocks, want) {
+				t.Errorf("blocks %s, want %s", jsonText(got.Blocks), jsonText(want))
+			}
+		})
+	}
+}
+
+func TestWhatCannotBeReadHoldsAProjectBack(t *testing.T) {
+	f := newRemovalFixture(t)
+	for table, title := range map[string]string{"prompt_schedules": "예약", "prompt_queue": "대기 중인 메시지", "managed_worktrees": "Worktree", "command_runs": "실행 중인 명령", "project_access": "허락"} {
+		if _, err := f.db.Exec("ALTER TABLE " + table + " RENAME TO aside"); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := f.look(t, ""), []removalBlock{{Kind: "unread", Title: title, Reason: "읽지 못했습니다."}}; !slices.Equal(got.Blocks, want) {
+			t.Errorf("without %s: %s, want %s", table, jsonText(got.Blocks), jsonText(want))
+		}
+		if _, err := f.db.Exec("ALTER TABLE aside RENAME TO " + table); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A Worktree that ez-code made is reclaimed first, whichever end of it is to
+// leave the registry. One that is gone, or was never there, holds nothing back.
+func TestAWorktreeIsReclaimedBeforeARemoval(t *testing.T) {
+	f := newRemovalFixture(t)
+	made := decoded[managedWorkspace](t, f.call(t, "POST", "/api/workspaces/"+f.main.ID+"/managed-worktrees", obj{"requestId": strings.Repeat("a", 32), "branch": "feature/login"}), 200)
+	f.reserve(t)
+	expect := func(what, workspace string, want ...removalBlock) {
+		t.Helper()
+		if got := f.look(t, workspace); !slices.Equal(got.Blocks, want) {
+			t.Errorf("%s: %s, want %s", what, jsonText(got.Blocks), jsonText(want))
+		}
+	}
+	row := removalBlock{Kind: "worktree", Title: "feature/login", Reason: "정리하지 않은 Worktree", Workspace: made.Workspace}
+	expect("the Project", "", row)
+	expect("the path it was made from", f.main.ID, row)
+	expect("the Worktree itself", made.Workspace, row)
+	expect("another path", f.linked.ID)
+	for _, over := range []string{"archived", "removed"} {
+		if _, err := f.db.Exec("UPDATE managed_worktrees SET status=? WHERE id=?", over, made.ID); err != nil {
+			t.Fatal(err)
+		}
+		expect("one that is "+over, "")
+	}
+}
+
+// reserve leaves what a Daemon does that ends before the Worktree is there.
+func (f *removalFixture) reserve(t *testing.T) {
+	t.Helper()
+	if _, err := f.db.Exec("INSERT INTO managed_worktrees(id,project,source,base,ref,common,status,verified_source) VALUES('never-made','home',?,'','','','creating',1)", f.main.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // What a Provider does is its to say. One that is off does nothing, and one
 // that cannot say hides nothing of what the others said.
 func TestARemovalNeedsTheWordOfEachProviderThatRuns(t *testing.T) {
@@ -455,13 +550,17 @@ func TestARemovalNeedsTheWordOfEachProviderThatRuns(t *testing.T) {
 				<-held
 				defer close(over)
 			}
+			// Without that, nothing can come any more of a message on its way.
+			f.insertFor(t, queueID(0), "sending", "second~ses_old", "home", f.main.ID)
+			sent := []removalClear{{ID: "prompt:" + queueID(0), Kind: "prompt", Title: "다음 단계를 진행해", Workspace: f.main.ID}}
 			f.said.say("/api/session/active", obj{"ses_home": obj{"type": "running"}})
 			want := []removalBlock{{Kind: "session", Title: "대화", Reason: "실행 중", Session: f.chat.Key}}
 			if tc.reason != "" {
 				want = append(want, removalBlock{Kind: "provider", Title: "둘째", Reason: tc.reason, Provider: "second"})
 			}
-			if got := f.look(t, ""); !slices.Equal(got.Blocks, want) {
-				t.Errorf("blocks %s, want %s", jsonText(got.Blocks), jsonText(want))
+			got := f.look(t, "")
+			if !slices.Equal(got.Blocks, want) || !slices.Equal(got.Clears, sent) {
+				t.Errorf("got %s, want %s and %s", jsonText(got), jsonText(want), jsonText(sent))
 			}
 			// Once the session has ended, only the second can hold it back.
 			f.said.say("/api/session/active", obj{})
@@ -469,7 +568,7 @@ func TestARemovalNeedsTheWordOfEachProviderThatRuns(t *testing.T) {
 			if tc.reason != "" {
 				code = http.StatusConflict
 			}
-			if w := f.confirm(t, "", projectRemoval{}); w.Code != code {
+			if w := f.confirm(t, "", got); w.Code != code {
 				t.Errorf("confirming: %d %s, want %d", w.Code, w.Body, code)
 			}
 		})
@@ -484,9 +583,13 @@ func TestARemovalDoesNotWaitLongForASilentProvider(t *testing.T) {
 	f.schedule(t, "sch_0000000000000001", "아침 점검", f.main)
 	f.said.hold = make(chan struct{})
 	t.Cleanup(func() { close(f.said.hold) })
+	began := time.Now()
 	got := f.look(t, "")
 	if want := []removalBlock{{Kind: "provider", Title: "Native", Reason: "실행 상태를 확인하지 못했습니다.", Provider: "native"}}; !slices.Equal(got.Blocks, want) || len(got.Clears) != 1 {
 		t.Errorf("beside a Provider that is silent: %s", jsonText(got))
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("it was waited for: %v", took)
 	}
 }
 
@@ -638,12 +741,113 @@ func TestARemovalEndsCommandsAndTerminals(t *testing.T) {
 	}
 }
 
+// Whatever knew the Project learns of it, and no yes that was given there is
+// left for a registration of the same folder.
+func TestWhatKnewAProjectLearnsOfItsRemoval(t *testing.T) {
+	f := newRemovalFixture(t)
+	f.register(t, checkCommand("전체 검사", "true"))
+	item := transferApproval{Session: "native~s1", Kind: "file", Value: "a.txt", SourceWorkspace: f.main.ID, Target: "home",
+		Items: []transferPart{{Kind: "file", Value: "a.txt", SourceWorkspace: f.main.ID, Target: "home"}}}
+	id, err := f.s.transfers.ask(item, func(string) {})
+	if _, answered := f.s.transfers.answer(item.Session, id, "once"); err != nil || !answered {
+		t.Fatalf("the transfer was not approved: %v", err)
+	}
+	seen := f.look(t, "")
+	select {
+	case <-f.s.wakeQueue:
+	default:
+	}
+	if w := f.confirm(t, "", seen); w.Code != http.StatusNoContent {
+		t.Fatalf("confirming: %d %s", w.Code, w.Body)
+	}
+	select {
+	case <-f.s.wakeQueue:
+	default:
+		t.Error("the queue does not look again")
+	}
+	if _, answers := f.s.transfers.list(item.Session, true); len(answers) != 0 {
+		t.Errorf("the approval stays: %v", answers)
+	}
+	if n := f.commandsOf(t, "home"); n != 0 {
+		t.Errorf("%d commands stay", n)
+	}
+	f.s.mu.Lock()
+	defer f.s.mu.Unlock()
+	at := slices.IndexFunc(f.s.history, func(e Event) bool { return e.Kind == "projects" })
+	if at < 0 || strings.Contains(string(f.s.history[at].Data), `"home"`) {
+		t.Errorf("the pages were not told: %+v", f.s.history)
+	}
+}
+
+func (f *removalFixture) commandsOf(t *testing.T, project string) (n int) {
+	t.Helper()
+	if err := f.db.QueryRow("SELECT count(*) FROM project_commands WHERE project=?", project).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// closedTerminal is told when it is closed, and ends a little later.
+type closedTerminal struct {
+	*fakeTerminalProcess
+	closed func()
+}
+
+func (p closedTerminal) Close() error {
+	p.closed()
+	return p.fakeTerminalProcess.Close()
+}
+
+// The user has confirmed it. That their browser stops waiting, here while a
+// terminal ends, leaves nothing half done.
+func TestARemovalGoesOnWithoutTheBrowser(t *testing.T) {
+	f := newRemovalFixture(t)
+	f.register(t, checkCommand("전체 검사", "true"))
+	ctx, leave := context.WithCancel(t.Context())
+	f.s.terminals = newTerminalRegistry("daemon", func(_ Workspace, _ string, cols, rows uint16) (terminalProcess, error) {
+		process := fakeTerminal(cols, rows)
+		return closedTerminal{process, sync.OnceFunc(func() {
+			leave()
+			time.AfterFunc(50*time.Millisecond, func() { process.wait <- 143 })
+		})}, nil
+	})
+	view := f.terminal(t, f.main)
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/projects/home/removal", strings.NewReader(`{"clear":["terminal:`+view.ID+`"]}`)).WithContext(ctx))
+	if w.Code != http.StatusNoContent || ctx.Err() == nil {
+		t.Fatalf("%d %s, the browser has gone: %v", w.Code, w.Body, ctx.Err())
+	}
+	if _, registered := f.left(t); registered || len(listedTerminalIDs(f.s)) != 0 || f.commandsOf(t, "home") != 0 {
+		t.Errorf("registered: %v, terminals %v, commands %d", registered, listedTerminalIDs(f.s), f.commandsOf(t, "home"))
+	}
+}
+
 // What cannot be stored or ended leaves the registration as it is, and nothing
 // that waits is lost by the attempt.
 func TestARemovalThatFailsTakesNothingAway(t *testing.T) {
 	f := newRemovalFixture(t)
 	f.schedule(t, "sch_0000000000000001", "아침 점검", f.linked)
 	f.insertFor(t, queueID(0), "waiting", f.chat.Key, "home", f.main.ID)
+	f.reserve(t)
+	refuse := func(table string) (again func()) {
+		t.Helper()
+		if _, err := f.db.Exec("CREATE TRIGGER refuse BEFORE DELETE ON " + table + " BEGIN SELECT RAISE(ABORT,'refused'); END"); err != nil {
+			t.Fatal(err)
+		}
+		return func() {
+			t.Helper()
+			if _, err := f.db.Exec("DROP TRIGGER refuse"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// What was reserved for a Worktree that was never made goes first.
+	open, again := f.terminal(t, f.main), refuse("managed_worktrees")
+	refusedSaying(t, f.confirm(t, "", f.look(t, "")), http.StatusConflict, "Worktree의 상태를 확인하지 못해 등록을 해제하지 않았습니다.")
+	if waiting, registered := f.left(t); waiting != 2 || !registered || len(f.s.terminals.active(f.main.ID)) != 1 {
+		t.Fatalf("beside a reservation that stays: %d waiting, registered: %v, terminal %s is open: %v", waiting, registered, open.ID, f.s.terminals.active(f.main.ID))
+	}
+	again()
 	f.stays.Store(true)
 	view := f.terminal(t, f.linked)
 
@@ -658,18 +862,14 @@ func TestARemovalThatFailsTakesNothingAway(t *testing.T) {
 	f.stays.Store(false)
 
 	for table, workspace := range map[string]string{"projects": "", "workspaces": f.linked.ID} {
-		if _, err := f.db.Exec("CREATE TRIGGER refuse BEFORE DELETE ON " + table + " BEGIN SELECT RAISE(ABORT,'refused'); END"); err != nil {
-			t.Fatal(err)
-		}
+		again := refuse(table)
 		if w := f.confirm(t, workspace, seen); w.Code/100 == 2 {
 			t.Fatalf("a removal from %s that was not stored: %d %s", table, w.Code, w.Body)
 		}
 		if waiting, registered := f.left(t); waiting != 2 || !registered {
 			t.Errorf("a removal from %s that was not stored left %d waiting, registered: %v", table, waiting, registered)
 		}
-		if _, err := f.db.Exec("DROP TRIGGER refuse"); err != nil {
-			t.Fatal(err)
-		}
+		again()
 	}
 	if w := f.confirm(t, "", seen); w.Code != http.StatusNoContent {
 		t.Fatalf("once it can be: %d %s", w.Code, w.Body)
@@ -710,7 +910,8 @@ func TestRemovingOnePathLeavesTheOthers(t *testing.T) {
 }
 
 // Looking at it takes as long as the slowest Provider. Meanwhile the Project
-// can be used; the removal itself lets nothing new begin.
+// can be used and the Provider be stopped; the removal itself lets nothing new
+// begin.
 func TestOnlyTheRemovalItselfHoldsTheProject(t *testing.T) {
 	f := newRemovalFixture(t)
 	for _, tc := range []struct {
@@ -736,8 +937,13 @@ func TestOnlyTheRemovalItselfHoldsTheProject(t *testing.T) {
 		if free {
 			lock.RUnlock()
 		}
-		if free != tc.free {
-			t.Errorf("during %s the Project can be used: %v", tc.name, free)
+		admission := &f.s.control("native").admission
+		stoppable := admission.TryLock()
+		if stoppable {
+			admission.Unlock()
+		}
+		if free != tc.free || stoppable != tc.free {
+			t.Errorf("during %s the Project can be used: %v, and the Provider be stopped: %v", tc.name, free, stoppable)
 		}
 		close(hold)
 		if w := <-answered; w.Code/100 != 2 {

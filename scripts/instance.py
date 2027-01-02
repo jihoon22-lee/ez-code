@@ -78,6 +78,18 @@ def accepted(body):
     return body
 
 
+def removal(project):
+    """What unregistering a Project would meet: what holds it back, and what goes along."""
+    return daemon_json(f"/api/projects/{project}/removal")
+
+
+def leave(project):
+    """Unregisters a Project as the web does: all that goes along is confirmed."""
+    clears = [item["id"] for item in removal(project)["clears"]]
+    status, body = daemon_request(f"/api/projects/{project}/removal", {"workspace": "", "clear": clears}, timeout=60)
+    assert status == 204, (status, body)
+
+
 def wait_until(check, *, timeout=18, message="Expected observation did not arrive"):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

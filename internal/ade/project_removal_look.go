@@ -301,7 +301,7 @@ func (l *removalLook) sessions() {
 		row := s.sessions[item.Session]
 		if l.here(row.Project, row.Workspace) || slices.ContainsFunc(item.Items, func(part transferPart) bool { return l.here(part.Target, part.SourceWorkspace) }) {
 			row.Key = item.Session
-			l.at(row).also("다른 프로젝트로 보낼 내용의 승인을 기다림")
+			l.at(row).also("다른 프로젝트의 내용을 보낼 승인을 기다림")
 		}
 	}
 }

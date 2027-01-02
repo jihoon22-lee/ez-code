@@ -56,7 +56,7 @@ REPO = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 import journey_model  # noqa: E402
 from provider_registry import TARGETS  # noqa: E402
-from instance import ISOLATED, ROOT, DaemonConnection, daemon_request, wait_until, wait_update_ready  # noqa: E402
+from instance import ISOLATED, ROOT, DaemonConnection, daemon_request, leave, removal, wait_until, wait_update_ready  # noqa: E402
 from instance import daemon_json as api  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("journey", SCRIPTS / "journey-test.py")
@@ -282,6 +282,7 @@ INSIGHTS = ("collaboration", "usage", "tasks", "tools", "plan", "todo", "perform
 SWEEP_SKIPS = {
     "POST /api/providers/{id}/{action}", "DELETE /api/providers/{id}", "PATCH /api/providers/{id}",
     "PUT /api/providers/{id}/config", "DELETE /api/projects/{project}", "DELETE /api/projects/{project}/workspaces/{workspace}",
+    "POST /api/projects/{project}/removal",
 }
 
 
@@ -474,16 +475,19 @@ def nested_import(cases):
         assert not next(p for p in J.state()["projects"] if p["id"] == project["id"])["configTrusted"]
         status, code, sentence = refused(f"/api/sessions/{quote(key, safe='')}/messages", None, method="GET")
         assert (status, code) == (409, "project-untrusted"), (status, code, sentence)
+        # Unregistration must wait as well: Native cannot yet report activity.
+        found = removal(child["id"])["blocks"]
+        assert found and all(b["kind"] == "trust" and project["name"] in b["reason"] for b in found), found
+        status, body = daemon_request(f"/api/projects/{child['id']}", method="DELETE")
+        assert status == 409 and project["name"] in body.decode(), (status, body)
         nothing_ran([{"version": label}], 8, "after importing a session below an unanswered parent")
         held = loaded(case["ident"])
         assert str(inner) not in held and str(outer) not in held, held
-        # Unregistration must wait as well: Native cannot yet report activity.
-        status, body = daemon_request(f"/api/projects/{child['id']}", method="DELETE")
-        assert status == 409 and project["name"] in body.decode(), (status, body)
         api(f"/api/projects/{project['id']}", {"configTrusted": True}, method="PATCH")
-        for registered in (child, project):
-            status, body = daemon_request(f"/api/projects/{registered['id']}", method="DELETE")
-            assert 200 <= status < 300, (status, body)
+        leave(child["id"])
+        # As the pages of an earlier release do it.
+        status, body = daemon_request(f"/api/projects/{project['id']}", method="DELETE")
+        assert 200 <= status < 300, (status, body)
     print("config trust: nested imports load neither folder until the parent is accepted", flush=True)
 
 
@@ -603,9 +607,7 @@ def main():
             # An untrusted Project can be left.
             spare = ROOT / "workspaces" / "spare"
             spare.mkdir()
-            left = api("/api/projects", {"directory": str(spare)})
-            status, body = daemon_request(f"/api/projects/{left['id']}", method="DELETE")
-            assert 200 <= status < 300, (status, body)
+            leave(api("/api/projects", {"directory": str(spare)})["id"])
 
             # The control: accepted, the same repositories run what they hold.
             for case in cases:
@@ -672,8 +674,7 @@ def main():
                     wait_until(lambda: str(case["workspace"]) in loaded(ident), timeout=REFRESH_CYCLE + 30,
                                message=f"{ident} does not hold {case['workspace'].name}: leaving it would show nothing")
                 wait_update_ready(60, f"{case['version']}: not idle before its Project is left")
-                status, body = daemon_request(f"/api/projects/{case['project']['id']}", method="DELETE")
-                assert 200 <= status < 300, (status, body)
+                leave(case["project"]["id"])
                 for ident in managed:
                     assert str(case["workspace"]) not in loaded(ident), f"{ident} still holds {case['workspace'].name} after it was left"
             # What leaving asked of the Providers has settled before the
