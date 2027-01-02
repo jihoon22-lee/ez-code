@@ -11,7 +11,7 @@ import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
 import { useToolsWorkspace } from "../../store/use-tools-workspace";
 import { reloadWork, useWork } from "../../store/work";
-import { DialogRoot, keepOpenForToast } from "../../ui/dialog";
+import { DialogRoot, keepOpenForToast, useFocusBack } from "../../ui/dialog";
 import { cn } from "../../lib/utils";
 import { usePaletteCommands, type PaletteRow } from "./palette-commands";
 import { usePaletteRead } from "./use-palette-read";
@@ -29,6 +29,7 @@ interface QuickFileHit {
 
 export function CommandPalette() {
   const open = useUI((s) => s.commandPaletteOpen);
+  const focus = useFocusBack(open);
   const setOpen = useUI((s) => s.setCommandPaletteOpen);
 
   const projects = useAppStore((s) => s.projects);
@@ -316,6 +317,7 @@ export function CommandPalette() {
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="ez-modal-overlay fixed inset-0 z-50 bg-scrim" />
         <DialogPrimitive.Content
+          {...focus}
           aria-describedby={undefined}
           // Pressing a toast must not close the palette and lose the query.
           onInteractOutside={keepOpenForToast}

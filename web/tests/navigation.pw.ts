@@ -43,33 +43,36 @@ test("화면마다 주소가 있고, 뒤로 가기는 바로 전 화면으로, �
   const { page } = await open(browser, w);
   const other = w.tabs[1];
   const draft = page.getByLabel("새 세션 첫 프롬프트");
-  // What is pressed, the address it has, and how to tell that it shows.
-  const screens: [go: () => Promise<void>, address: string, shown: Locator][] = [
-    [() => page.locator(`[data-tab-key="${other}"] [role="tab"]`).click(), sessionAt(other), conversation(page, other)],
-    [() => page.getByRole("button", { name: "전체 프로젝트로 이동" }).click(), "/?view=overview", heading(page, "전체 프로젝트")],
-    [() => mainViews(page).getByRole("button", { name: /^작업과 메모/ }).click(), "/?view=work", page.locator('[data-work-view="list"]')],
-    [() => page.getByRole("tab", { name: "보드", exact: true }).click(), "/?view=work&tab=board", page.locator('[data-work-view="board"]')],
-    [() => mainViews(page).getByRole("button", { name: "예약", exact: true }).click(), "/?view=schedules", heading(page, "예약")],
-    [() => lowerViews(page).getByRole("button", { name: "사용량" }).click(), "/?view=usage", heading(page, "사용량")],
-    [() => lowerViews(page).getByRole("button", { name: "진단" }).click(), "/?view=diagnostics", heading(page, "진단")],
-    [() => page.getByRole("banner").getByRole("button", { name: "설정", exact: true }).click(), "/?view=settings", heading(page, "설정")],
+  // What is pressed, the address it has, how to tell that it shows, and what the page is called then.
+  const screens: [go: () => Promise<void>, address: string, shown: Locator, title: string][] = [
+    [() => page.locator(`[data-tab-key="${other}"] [role="tab"]`).click(), sessionAt(other), conversation(page, other), "세션"],
+    [() => page.getByRole("button", { name: "전체 프로젝트로 이동" }).click(), "/?view=overview", heading(page, "전체 프로젝트"), "전체 프로젝트"],
+    [() => mainViews(page).getByRole("button", { name: /^작업과 메모/ }).click(), "/?view=work", page.locator('[data-work-view="list"]'), "작업과 메모"],
+    [() => page.getByRole("tab", { name: "보드", exact: true }).click(), "/?view=work&tab=board", page.locator('[data-work-view="board"]'), "작업과 메모"],
+    [() => mainViews(page).getByRole("button", { name: "예약", exact: true }).click(), "/?view=schedules", heading(page, "예약"), "예약"],
+    [() => lowerViews(page).getByRole("button", { name: "사용량" }).click(), "/?view=usage", heading(page, "사용량"), "사용량"],
+    [() => lowerViews(page).getByRole("button", { name: "진단" }).click(), "/?view=diagnostics", heading(page, "진단"), "진단"],
+    [() => page.getByRole("banner").getByRole("button", { name: "설정", exact: true }).click(), "/?view=settings", heading(page, "설정"), "설정"],
     [async () => {
       await page.locator("#left-sidebar").getByRole("button", { name: "결제 서비스 메뉴" }).click();
       await page.getByRole("menuitem", { name: "프로젝트 설정" }).click();
-    }, "/?view=project&project=pay", heading(page, "결제 서비스")],
-    [() => page.getByRole("button", { name: "새 세션", exact: true }).click(), "/?view=new", draft],
+    }, "/?view=project&project=pay", heading(page, "결제 서비스"), "프로젝트 설정"],
+    [() => page.getByRole("button", { name: "새 세션", exact: true }).click(), "/?view=new", draft, "새 세션"],
   ];
   await expectAt(page, sessionAt(w.focus));
-  for (const [go, address, shown] of screens) {
+  for (const [go, address, shown, title] of screens) {
     await go();
     await expect(shown).toBeVisible();
     await expect.poll(() => page.url()).toContain(address);
+    await expect(page).toHaveTitle(`(2) ${title} · ez-code`);
   }
   const all = [conversation(page, w.focus), ...screens.map(([, , shown]) => shown)];
   const addresses = [sessionAt(w.focus), ...screens.map(([, address]) => address)];
+  const titles = ["세션", ...screens.map(([, , , title]) => title)];
   const expectScreen = async (i: number) => {
     await expect(all[i]).toBeVisible();
     await expect.poll(() => page.url()).toContain(addresses[i]);
+    await expect(page).toHaveTitle(`(2) ${titles[i]} · ez-code`);
   };
   for (let i = all.length - 2; i >= 0; i--) {
     await page.goBack();

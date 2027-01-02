@@ -37,8 +37,6 @@ export function ModeMenu({ session, provider, running, disabled, onChoose }: {
     disabled: running,
     onSelect: () => onChoose(id),
   }));
-  // A heading in any case: one that came or went with a run would move the modes under the pointer.
-  if (modes.length > 0) items.unshift({ groupLabel: t(running ? "auto.mode.running" : "auto.mode.head") });
   if (project) {
     items.push("separator", {
       label: t("auto.title"),
@@ -52,6 +50,8 @@ export function ModeMenu({ session, provider, running, disabled, onChoose }: {
   return (
     <ActionMenu
       align="start"
+      // In any case: a heading that came or went with a run would move the modes under the pointer.
+      header={modes.length > 0 && t(running ? "auto.mode.running" : "auto.mode.head")}
       items={items}
       trigger={
         <button

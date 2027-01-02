@@ -60,6 +60,17 @@ it.each([
   expect(writes()).toEqual([]);
 });
 
+it("gives the focus back to the field it was opened from", async () => {
+  useUI.setState({ commandPaletteOpen: false });
+  await render(<><textarea /><CommandPalette /></>);
+  const field = get("textarea");
+  field.focus();
+  await act(async () => useUI.setState({ commandPaletteOpen: true }));
+  expect(document.activeElement).toBe(query());
+  await key(query(), "Escape");
+  await vi.waitFor(() => expect(document.activeElement).toBe(field));
+});
+
 it.each([
   ["테마", "설정: 화면", { mainView: "settings", settingsPart: "display" }],
   ["푸시", "설정: 알림", { mainView: "settings", settingsPart: "notify" }],

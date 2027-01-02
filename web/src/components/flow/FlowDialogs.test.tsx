@@ -89,6 +89,10 @@ it("gives the focus back to what opened the first, or to the row whose button is
   await press("검토");
   await vi.waitFor(() => expect(title()).toBe("변경 검토"));
   const review = button("검토");
+  await click(get("[role=dialog] button[aria-label=닫기]"));
+  await vi.waitFor(() => expect(document.activeElement).toBe(review));
+  await press("검토");
+  await vi.waitFor(() => expect(title()).toBe("변경 검토"));
   await act(async () => get("[role=radiogroup][aria-label=비교] [aria-checked=false]").click());
   await press("PR 만들기");
   await press("취소");

@@ -1,10 +1,11 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { api, ApiError } from "../../lib/api";
 import type { AttentionReplyBody } from "../../lib/contracts";
 import type { AttentionItem } from "../../lib/types";
 import { useT } from "../../lib/use-t";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
+import { focusAfter } from "./focus-after";
 
 /**
  * Sends the user's answer to a request. While one is on its way no other goes
@@ -15,10 +16,21 @@ export function useAttentionReply(item: Pick<AttentionItem, "session" | "kind" |
   const refresh = useAppStore((s) => s.refreshAttention);
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
+  // What the answer was given with: a button that takes no press meanwhile loses the focus.
+  const pressed = useRef<Element | null>(null);
+  useLayoutEffect(() => () => focusAfter(pressed.current ?? document.activeElement), []);
+  // A card that is still there after the answer can be answered again.
+  useLayoutEffect(() => {
+    if (busy) return;
+    const button = pressed.current;
+    pressed.current = null;
+    if (button instanceof HTMLElement && document.activeElement === document.body) button.focus({ preventScroll: true });
+  }, [busy]);
 
   async function reply(body: AttentionReplyBody, onTaken?: () => void) {
     if (sending.current) return;
     sending.current = true;
+    pressed.current = document.activeElement;
     setBusy(true);
     try {
       await api(

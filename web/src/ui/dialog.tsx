@@ -1,9 +1,10 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import { createContext, useContext, useState, type ReactElement, type ReactNode } from "react";
+import { useCallback, useState, type ReactElement, type ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { keepsMovedFocus } from "./action-menu";
 import { useCover } from "./covers";
+import { focusPlace } from "./focus-place";
 
 /**
  * A report that stays until closed is drawn above an open dialog. Pressing
@@ -15,17 +16,64 @@ export function keepOpenForToast(e: Event) {
   if (target instanceof Element && target.closest("[data-toast-host]")) e.preventDefault();
 }
 
-/**
- * What has the focus, to give it back when a dialog closes. The entry of a
- * menu is gone by then: for one, it is the button that opened the menu.
- */
-export function focused(): HTMLElement | null {
-  if (typeof document === "undefined") return null;
+/** What had the focus before a dialog, and the part of the screen that stood in. */
+interface Before {
+  focus: HTMLElement | null;
+  part: HTMLElement | null;
+  /** Where that part is a dialog: the same for it. One may have led to the next. */
+  first?: Before;
+}
+
+/** By the content of the dialog. */
+const befores = new WeakMap<Element, Before>();
+/** Of the dialog that has gone and is about to give the focus back: one that comes up at that moment finds it nowhere. */
+let closing: Before | undefined;
+
+function before(): Before {
+  const nothing = { focus: null, part: null, first: closing };
+  // Drawn as text, without a page.
+  if (typeof document === "undefined") return nothing;
   let at = document.activeElement;
+  // The entry of a menu is gone when the dialog closes: it is the button that opened the menu.
   for (let menu = at?.closest("[role='menu']"); menu; menu = at?.closest("[role='menu']")) {
     at = document.querySelector(`[aria-controls="${CSS.escape(menu.id)}"]`);
   }
-  return at instanceof HTMLElement && at !== document.body ? at : null;
+  if (!(at instanceof HTMLElement) || at === document.body) return nothing;
+  const part = at.closest<HTMLElement>("[role=dialog], [role=complementary], [role=main]");
+  return { focus: at, part, first: part ? befores.get(part) : undefined };
+}
+
+/** Still there, and not in the closed sheet of a phone. */
+const there = (el: HTMLElement | null) => Boolean(el?.isConnected && !el.closest("[inert]"));
+
+/**
+ * For the content of every dialog: gives the focus back when it closes, which
+ * Radix does for a trigger only, and most dialogs have none. `returnFocus` says
+ * where else it goes; `was` is what had it, if that is still there.
+ */
+export function useFocusBack(open: boolean, returnFocus = (was: HTMLElement | null) => was) {
+  // Read while rendering: a field with autoFocus takes the focus before any effect runs.
+  const [was, setWas] = useState<Before & { open: boolean }>({ open: false, focus: null, part: null });
+  if (was.open !== open) setWas({ ...(open ? before() : was), open });
+  return {
+    ref: useCallback((content: HTMLElement | null) => {
+      if (content) befores.set(content, was);
+      else closing = was;
+    }, [was]),
+    onCloseAutoFocus: (e: Event) => {
+      closing = undefined;
+      if (keepsMovedFocus(document.activeElement, document.body, null)) return e.preventDefault();
+      let at: Before | undefined = was;
+      while (at && !there(at.focus) && !there(at.part)) at = at.first;
+      const to = returnFocus(at && there(at.focus) ? at.focus : null);
+      const place = at?.part ?? document.querySelector<HTMLElement>('[role="main"]');
+      // Not into view: a conversation may have gone on behind the dialog.
+      if (to) to.focus({ preventScroll: true });
+      else if (place && (was.focus || was.first)) focusPlace(place);
+      else return;
+      e.preventDefault();
+    },
+  };
 }
 
 /** Radix's own root of a dialog, which going back closes as well (ui/covers.ts). Every dialog has this one. */
@@ -38,9 +86,6 @@ export function DialogRoot({ open, onOpenChange, children }: { open: boolean; on
   );
 }
 
-/** What had the focus before the first of several dialogs, each of which opens the next one in its place. */
-export const BeforeDialogs = createContext<HTMLElement | null>(null);
-
 export function Modal({
   open,
   onOpenChange,
@@ -49,7 +94,7 @@ export function Modal({
   description,
   children,
   className,
-  returnFocus = (was) => was,
+  returnFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -58,30 +103,17 @@ export function Modal({
   description?: string;
   children: ReactNode;
   className?: string;
-  /** Where the focus goes when the dialog closes. `was`: what had it before, if that is still there. */
-  returnFocus?: (was: HTMLElement | null) => HTMLElement | null;
+  returnFocus?: Parameters<typeof useFocusBack>[1];
 }) {
-  // Radix gives the focus back to a trigger only, and most dialogs have none.
-  // This is read while rendering: a field with autoFocus takes the focus before
-  // any effect runs.
-  const [was, setWas] = useState<{ open: boolean; focus: HTMLElement | null }>({ open: false, focus: null });
-  if (was.open !== open) setWas({ open, focus: open ? focused() : was.focus });
-  const first = useContext(BeforeDialogs);
+  const focus = useFocusBack(open, returnFocus);
   return (
     <DialogRoot open={open} onOpenChange={onOpenChange}>
       {trigger && <DialogPrimitive.Trigger asChild>{trigger}</DialogPrimitive.Trigger>}
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="ez-modal-overlay fixed inset-0 z-50 bg-scrim" />
         <DialogPrimitive.Content
+          {...focus}
           onInteractOutside={keepOpenForToast}
-          onCloseAutoFocus={(e) => {
-            if (keepsMovedFocus(document.activeElement, document.body, null)) return e.preventDefault();
-            const to = returnFocus([was.focus, first].find((el) => el?.isConnected) ?? null);
-            if (!to) return;
-            e.preventDefault();
-            // Not into view: a conversation may have gone on behind the dialog.
-            to.focus({ preventScroll: true });
-          }}
           className={cn(
             // An even height puts a full-height dialog on whole pixels. Between them, a line of the text that
             // scrolls behind DialogActions shows at the lower edge.

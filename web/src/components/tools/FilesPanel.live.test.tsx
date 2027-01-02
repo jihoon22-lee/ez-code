@@ -47,6 +47,7 @@ const edit = async (view: EditorView, text: string) => act(async () => {
   view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
 });
 const field = () => get<HTMLInputElement>("form input");
+const tab = (path: string) => [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((el) => el.title.startsWith(`${path}\n`));
 const didRead = (path: string) => calls.filter((r) => r.method === "GET" && r.url.endsWith("/file?view=edit&path=" + encodeURIComponent(path)));
 async function editor() {
   await vi.waitFor(() => expect(document.querySelector(".cm-content")).toBeTruthy(), { timeout: 3000 });
@@ -250,7 +251,7 @@ it("keeps dirty tabs intact when opening another file and asks before closing a 
   await click("취소");
   expect(editorBuffers.getTab("w", "a.txt")?.buffer).toBe("do not lose");
   // Switch back to a.txt tab and test mobile close confirmation.
-  await click(get('[role="tab"][title="a.txt"]'));
+  await click(tab("a.txt")!);
   expect((await editor()).state.doc.toString()).toBe("do not lose");
   await show(true, false);
   expect((await key(window, "s", { ctrlKey: true })).defaultPrevented).toBe(false);
@@ -262,12 +263,70 @@ it("keeps dirty tabs intact when opening another file and asks before closing a 
   expect(kept()?.saved?.path).toBe("b.txt");
 });
 
+it("opens and closes files with the keys, and never loses the focus with a closed one", async () => {
+  const frame = () => act(async () => { await new Promise((done) => requestAnimationFrame(done)); });
+  await open();
+  await click("b.txt");
+  await click("dir");
+  await click("file.txt");
+  const names = () => [...get('[role="tablist"]').children].map((el) => el.textContent);
+  expect(names()).toEqual(["a.txt", "b.txt", "file.txt"]);
+  // One stop of the Tab key; the × of each file is beside the list, for a pointer and for a screen reader on a phone.
+  const stops = () => [...document.querySelectorAll<HTMLElement>('[role="tab"][tabindex="0"]')].map((el) => el.textContent);
+  expect(stops()).toEqual(["file.txt"]);
+  expect(button("b.txt 탭 닫기").tabIndex).toBe(-1);
+  expect(get('[role="tablist"]').querySelector('[aria-label$="탭 닫기"]')).toBeNull();
+
+  // The arrows only walk: a file is read when it is chosen.
+  await act(async () => tab("dir/file.txt")!.focus());
+  await key(document.activeElement!, "ArrowRight");
+  expect(document.activeElement).toBe(tab("a.txt"));
+  expect(kept()?.path).toBe("dir/file.txt");
+  // The one that is closed had the focus, and the open one takes it.
+  await key(document.activeElement!, "Delete");
+  await frame();
+  expect(names()).toEqual(["b.txt", "file.txt"]);
+  expect(document.activeElement).toBe(tab("dir/file.txt"));
+
+  await key(document.activeElement!, "w", { altKey: true });
+  await frame();
+  expect(kept()?.path).toBe("b.txt");
+  expect(document.activeElement).toBe(tab("b.txt"));
+  await key(document.activeElement!, "Backspace");
+  await frame();
+  expect(document.querySelector('[role="tablist"]')).toBeNull();
+  expect(document.activeElement).toBe(get('[data-tree-path="b.txt"] button'));
+
+  // Who has gone elsewhere in the meantime stays there.
+  await click("a.txt");
+  const elsewhere = get<HTMLElement>('[data-tree-path="dir"] button');
+  await act(async () => {
+    tab("a.txt")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
+    elsewhere.focus();
+  });
+  await frame();
+  expect(tab("a.txt")).toBeFalsy();
+  expect(document.activeElement).toBe(elsewhere);
+
+  // What was typed into a file is asked about first, and the question keeps the focus.
+  await edit(await open(), "kept");
+  await act(async () => tab("a.txt")!.focus());
+  await key(document.activeElement!, "Delete");
+  await frame();
+  expect(get("[role=dialog]").contains(document.activeElement)).toBe(true);
+  await click("취소");
+  expect(editorBuffers.getTab("w", "a.txt")?.buffer).toBe("kept");
+});
+
 it("can discard a dirty tab after explicit confirmation and distinguishes read-only previews", async () => {
   respond = ({ url }) => url.endsWith("path=b.txt") ? { ...doc("b.txt"), truncated: true } : undefined;
   const view = await open();
   await edit(view, "unsaved");
+  expect(get(".cm-content").hasAttribute("tabindex")).toBe(false);
   await click("b.txt");
   expect(get("[role=note]").textContent).toContain("읽기 전용");
+  // Nothing to type into, but the keys can scroll it.
+  await vi.waitFor(() => expect(get(".cm-content").getAttribute("tabindex")).toBe("0"));
   expect((await editor()).state.readOnly).toBe(true);
   expect((await key(window, "s", { metaKey: true })).defaultPrevented).toBe(false);
   await click("a.txt 탭 닫기");
@@ -380,7 +439,7 @@ it("lists every covered edit, keeps unrelated edits and moves a dirty subtree wi
   expect(kept()?.path).toBe("b.txt");
   expect(editorBuffers.getTab("w","dir/one.txt")).toBeUndefined();
   expect(editorBuffers.getTab("w","docs/two.txt")).toMatchObject({ saved: { path: "docs/two.txt", etag: "v1" }, buffer: "edit two" });
-  await click(get('[role=tab][title="docs/one.txt"]'));
+  await click(tab("docs/one.txt")!);
   expect((await editor()).state.doc.toString()).toBe("edit one");
   await click("저장*");
   expect(writes().at(-1)?.body).toMatchObject({ path: "docs/one.txt", etag: "v1", content: "edit one" });
@@ -393,13 +452,13 @@ it("invalidates inactive files, re-reads clean tabs and compares a dirty tab wit
   respond = ({ url }) => url.endsWith("path=a.txt") ? { ...doc("a.txt","second"), etag: "v2" } : undefined;
   await refresh(["a.txt"]);
   expect(didRead("a.txt")).toHaveLength(1);
-  await click(get('[role=tab][title="a.txt"]'));
+  await click(tab("a.txt")!);
   expect((await editor()).state.doc.toString()).toBe("second");
   await edit(await editor(), "my change");
   await click("b.txt");
   respond = ({ url }) => url.endsWith("path=a.txt") ? { ...doc("a.txt","third"), etag: "v3" } : undefined;
   await refresh();
-  await click(get('[role=tab][title="a.txt"]'));
+  await click(tab("a.txt")!);
   expect((await editor()).state.doc.toString()).toBe("my change");
   await click("디스크 내용 비교");
   expect(get('[role="dialog"]').textContent).toContain("third");

@@ -225,7 +225,7 @@ function EntryRow({ parts, entry }: { parts: MenuParts; entry: MenuEntry }) {
   );
 }
 
-function Header({ parts, header, detail, id }: { parts: MenuParts; header: ReactNode; detail?: ReactNode; id: string }) {
+function Header({ parts, header, detail, id, about }: { parts: MenuParts; header: ReactNode; detail?: ReactNode; id: string; about: string }) {
   return (
     <>
       <parts.Label
@@ -234,7 +234,7 @@ function Header({ parts, header, detail, id }: { parts: MenuParts; header: React
       >
         {/* The clamp sits on an inner box: on a padded one the next line peeks out below the second. */}
         <span id={id} className="line-clamp-2">{header}</span>
-        {detail && <span className="block pt-0.5 text-faint [overflow-wrap:anywhere]">{detail}</span>}
+        {detail && <span id={about} className="block pt-0.5 text-faint [overflow-wrap:anywhere]">{detail}</span>}
       </parts.Label>
       <parts.Separator className="my-1 h-px bg-border" />
     </>
@@ -267,12 +267,14 @@ export const afterMenu = (run: () => void) => () => {
   window.requestAnimationFrame(() => window.setTimeout(run, 0));
 };
 
+// A menu is called by its heading, or else a dropdown by its trigger, as Radix has it.
 // A dynamic header can carry the menu name even when its text changes
 // without rendering the surrounding menu again.
-function useMenuLabel(header: ReactNode) {
+function useMenuLabel(header: ReactNode, detail: ReactNode) {
   const id = useId();
-  const label = typeof header === "string" ? { "aria-label": header } : header ? { "aria-labelledby": id } : {};
-  return { id, label };
+  const about = `${id}-about`;
+  const name = typeof header === "string" ? { "aria-label": header, "aria-labelledby": undefined } : header ? { "aria-labelledby": id } : {};
+  return { label: { ...name, "aria-describedby": header && detail ? about : undefined }, header: { header, detail, id, about } };
 }
 
 /** The "…" menu: the trigger is the button the caller supplies. */
@@ -293,7 +295,7 @@ export function ActionMenu({
   detail?: ReactNode;
   onOpenChange?: (open: boolean) => void;
 }) {
-  const { id, label } = useMenuLabel(header);
+  const menu = useMenuLabel(header, detail);
   return (
     <DropdownMenu.Root onOpenChange={onOpenChange}>
       <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
@@ -302,7 +304,7 @@ export function ActionMenu({
           align={align}
           sideOffset={4}
           collisionPadding={8}
-          {...label}
+          {...menu.label}
           onCloseAutoFocus={keepMovedFocus}
           className={cn(surface, "max-h-[min(var(--radix-dropdown-menu-content-available-height),420px)] pointer-coarse:max-h-[var(--radix-dropdown-menu-content-available-height)]")}
           // The menu is portalled, but React events still bubble to the row it
@@ -317,7 +319,7 @@ export function ActionMenu({
             if (e.pointerType !== "mouse") e.stopPropagation();
           }}
         >
-          {header && <Header id={id} parts={dropdownParts} header={header} detail={detail} />}
+          {header && <Header parts={dropdownParts} {...menu.header} />}
           <SourceBody parts={dropdownParts} items={items} />
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
@@ -386,7 +388,7 @@ export function ContextMenuArea({
   disabled?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
-  const { id, label } = useMenuLabel(header);
+  const menu = useMenuLabel(header, detail);
   return (
     <ContextMenu.Root onOpenChange={onOpenChange}>
       <ContextMenu.Trigger
@@ -407,11 +409,11 @@ export function ContextMenuArea({
       <ContextMenu.Portal>
         <ContextMenu.Content
           collisionPadding={8}
-          {...label}
+          {...menu.label}
           onCloseAutoFocus={keepMovedFocus}
           className={cn(surface, "max-h-[min(var(--radix-context-menu-content-available-height),420px)] pointer-coarse:max-h-[var(--radix-context-menu-content-available-height)]")}
         >
-          {header && <Header id={id} parts={contextParts} header={header} detail={detail} />}
+          {header && <Header parts={contextParts} {...menu.header} />}
           <SourceBody parts={contextParts} items={items} />
         </ContextMenu.Content>
       </ContextMenu.Portal>

@@ -38,6 +38,19 @@ it("opens the menu of a button inside a text that keeps the browser's own menu",
   expect(entries()).toEqual(["줄 메뉴"]);
 });
 
+it("is called by its heading, which the line below it describes", async () => {
+  const described = (el: Element) => document.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent;
+  await render(<ActionMenu header="일정 점검" detail={<b>팀 노트</b>} trigger={<button type="button">…</button>} items={[{ label: "복사", onSelect: () => {} }]} />);
+  await hold(get("button"));
+  expect([get("[role=menu]").getAttribute("aria-label"), described(get("[role=menu]"))]).toEqual(["일정 점검", "팀 노트"]);
+  // Radix names it by its trigger, and that would count for more.
+  expect(get("[role=menu]").hasAttribute("aria-labelledby")).toBe(false);
+  await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  await render(<ActionMenu header="일정 점검" trigger={<button type="button">…</button>} items={[{ label: "복사", onSelect: () => {} }]} />);
+  await hold(get("button"));
+  expect(get("[role=menu]").hasAttribute("aria-describedby")).toBe(false);
+});
+
 /** Everything a menu shows, its headings too. */
 const menu = () => get("[role=menu]");
 const touch = () => vi.spyOn(window, "matchMedia").mockImplementation((query) => ({ matches: query === "(pointer: coarse)" }) as MediaQueryList);

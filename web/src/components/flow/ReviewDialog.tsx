@@ -7,7 +7,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, FileDiff as FileDiffIcon, Refre
 import { inOrder, type ReviewComment } from "../../lib/review-comments";
 import { cn } from "../../lib/utils";
 import { useOpenComment, useReviewComments } from "../../store/review-comments";
-import { DialogRoot, keepOpenForToast } from "../../ui/dialog";
+import { DialogRoot, keepOpenForToast, useFocusBack } from "../../ui/dialog";
 import { Badge, IconButton } from "../../ui/primitives";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import { Segmented } from "../usage/controls";
@@ -31,6 +31,7 @@ const viewOf = (side: ReviewFile["side"]): ReviewView => (side === "base" ? "bas
 
 export function ReviewDialog({ workspace, session, since, card, onClose }: { workspace: string; session?: string; since?: ReviewView; card?: string; onClose: () => void }) {
   const desktop = useIsDesktop();
+  const focus = useFocusBack(true);
   const [view, setView] = useState(since);
   const review = useReviewFiles(workspace, view);
   const { flow, git, files, usual } = review;
@@ -128,6 +129,7 @@ export function ReviewDialog({ workspace, session, since, card, onClose }: { wor
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="ez-modal-overlay fixed inset-0 z-50 bg-scrim" />
         <DialogPrimitive.Content
+          {...focus}
           aria-describedby={undefined}
           onInteractOutside={keepOpenForToast}
           // In the box of a comment it leaves the box, not the review.
@@ -204,7 +206,7 @@ export function ReviewDialog({ workspace, session, since, card, onClose }: { wor
             <div className="relative flex min-h-0 flex-1">
               {(desktop || listOpen) && lists}
               {/* On a phone the list covers it. */}
-              <main inert={!desktop && listOpen} className="@container/diff min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-code-bg">
+              <section aria-label="고른 파일의 변경" inert={!desktop && listOpen} className="@container/diff min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-code-bg">
                 {review.error !== undefined && review.loaded && (
                   <p role="status" className="border-b border-border bg-warning/10 px-3 py-1.5 text-12 text-warning">
                     변경 목록을 새로 읽지 못했습니다. 이전 상태일 수 있습니다.
@@ -224,7 +226,7 @@ export function ReviewDialog({ workspace, session, since, card, onClose }: { wor
                 ) : (
                   <NoFiles view={view} review={review} />
                 )}
-              </main>
+              </section>
             </div>
           </ReviewContext>
 

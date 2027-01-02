@@ -166,7 +166,7 @@ export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 
           onPointerLeave={(e) => {
             if (e.pointerType !== "touch" && source === "hover") setActive(null);
           }}
-          className="block touch-manipulation outline-none focus-visible:outline-2 focus-visible:outline-accent rounded-md"
+          className="block touch-manipulation focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-solid focus-visible:outline-accent rounded-md"
         >
           {ticks.map((t, i) => (
             <g key={t}>
